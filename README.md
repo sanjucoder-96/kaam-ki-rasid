@@ -67,6 +67,7 @@ flowchart LR
     Store --> Dashboard["Receipts dashboard<br/>villages · check-ins"]
     Dialogue -->|reply text| TTS["Text-to-speech<br/>browser voice<br/>or Sarvam bulbul:v3"]
     TTS -->|spoken reply| Worker
+```
 
 
 ## Call Flow
