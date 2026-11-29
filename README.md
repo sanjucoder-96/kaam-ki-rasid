@@ -103,7 +103,7 @@ sequenceDiagram
     B->>U: copy of the application
     B-->>W: due date · Hum yaad dilayenge
     Note over W,B: check-in calls 5 days before and on the due date
-
+```
 
 ## Technology
 
