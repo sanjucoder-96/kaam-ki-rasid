@@ -6,7 +6,7 @@ Voice-first receipts for rural job-guarantee work — in Hindi, Bhojpuri, Magahi
 
 Built for *India Runs on Voice* (Scaler × Wispr Flow) · Round 2 · Theme: Livelihoods and small business · Team Read My Lips
 
-*[▶ Demo video (3 min)](https://youtu.be/KbGw2zaIuYk)* · *[Pitch deck (PDF)](docs/Kaam-Ki-Rasid-Pitch-Deck.pdf)* · *[GitHub repository](https://github.com/sanjucoder-96/kaam-ki-rasid)* · *[Run it in one command](#quick-start)*
+*[▶ Demo video (3 min)](https://youtu.be/KbGw2zaIuYk)* · *[Pitch deck (PDF)](docs/Kaam-Ki-Rasid-pitch-deck.pdf)* · *[GitHub repository](https://github.com/sanjucoder-96/kaam-ki-rasid)* · *[Run it in one command](#quick-start)*
 
 [![India Runs on Voice](https://img.shields.io/badge/India_Runs_on_Voice-Round_2-FF5722)](https://hackos.scaler.com/wispr/)
 [![Tests](https://img.shields.io/badge/tests-95_passing-2EA44F)](#tests)
