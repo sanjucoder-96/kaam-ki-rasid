@@ -6,7 +6,7 @@ Voice-first receipts for rural job-guarantee work — in Hindi, Bhojpuri, Magahi
 
 Built for *India Runs on Voice* (Scaler × Wispr Flow) · Round 2 · Theme: Livelihoods and small business · Team Read My Lips
 
-*[▶ Demo video (3 min)](https://youtu.be/REPLACE_WITH_VIDEO_ID)* · *[Pitch deck (PDF)](docs/Kaam-Ki-Rasid-Pitch-Deck.pdf)* · *[Run it in one command](#quick-start)*
+*[▶ Demo video (3 min)](https://youtu.be/KbGw2zaIuYk)* · *Pitch deck (in progress)* · *[GitHub repository](https://github.com/sanjucoder-96/kaam-ki-rasid)* · *[Run it in one command](#quick-start)*
 
 [![India Runs on Voice](https://img.shields.io/badge/India_Runs_on_Voice-Round_2-FF5722)](https://hackos.scaler.com/wispr/)
 [![Tests](https://img.shields.io/badge/tests-95_passing-2EA44F)](#tests)
@@ -32,7 +32,7 @@ Kaam Ki Rasid is a voice agent, rules engine and receipts dashboard that turns a
 >
 > - **Best test:** Add a Sarvam AI key (one line in `.env`; see [Sarvam AI Mode](#sarvam-ai-mode-recommended)). Speech-to-text then uses Sarvam's `saaras:v4`, which is built for Indian languages and handles dialects, code-mixing and noisy audio. Replies use Sarvam's `bulbul:v3` voices, and extraction uses `sarvam-105b` with the rules as a backstop.
 > - **No key?** Tap the sample replies or type in **Helper & demo controls**. Typed replies go through the same pipeline as speech, so every step can be checked without the browser's recogniser.
-> - **Short on time?** The [demo video](https://youtu.be/REPLACE_WITH_VIDEO_ID) shows a full call in three minutes.
+> - **Short on time?** The demo video link will be added here once it is uploaded.
 
 ## Contents
 
@@ -83,7 +83,7 @@ Kaam Ki Rasid sits on the worker's side of the counter. The worker speaks, and t
 
 ### Market, costs and go-to-market
 
-The [pitch deck](docs/Kaam-Ki-Rasid-Pitch-Deck.pdf) covers the market, the cost and availability risk of each dependency, and the go-to-market plan. In short:
+The pitch deck is currently in progress and will cover the market, the cost and availability risk of each dependency, and the go-to-market plan. The current project estimates are:
 
 •  *Market:* 15.99 crore registered households.
 •  *Cost:* about ₹10 per request, including the phone call, check-ins and SMS (our estimate).
@@ -96,8 +96,8 @@ The [pitch deck](docs/Kaam-Ki-Rasid-Pitch-Deck.pdf) covers the market, the cost 
 |---|---|
 | Main task done by speaking | ✅ The whole request, read-back, correction and check-in run by voice |
 | One working flow, easy to start, no required secret keys | ✅ docker compose up, zero-key mode by default |
-| Demo video, 3 minutes or less | ✅ [YouTube](https://youtu.be/REPLACE_WITH_VIDEO_ID) · script in [docs/demo-script.md](docs/demo-script.md) |
-| Pitch deck as a text-readable PDF | ✅ [docs/Kaam-Ki-Rasid-Pitch-Deck.pdf](docs/Kaam-Ki-Rasid-Pitch-Deck.pdf) |
+| Demo video, 3 minutes or less | ✅ [YouTube demo](https://youtu.be/KbGw2zaIuYk) · script in [docs/demo-script.md](docs/demo-script.md) |
+| Pitch deck as a text-readable PDF | 🟡 In progress |
 | Public repository | ✅ This repo |
 
 ## Key Features
@@ -414,8 +414,10 @@ Built into every call:
 
 India Runs on Voice is about building by talking, not typing.
 
-- **While building:** REPLACE with one or two honest lines on what the team dictated with Wispr Flow (for example: prompts to the AI coding tool, the agent lines in `prompts.py`, this README, the pitch deck) and roughly how much of the work went through voice.
-- **In the product:** Kaam Ki Rasid does not use Wispr Flow at runtime yet. Its API is on the [roadmap](#known-limitations--whats-next) as another speech engine, if we get access.
+- **During ideation and development:** We used Wispr Flow to dictate prompts to AI coding tools, brainstorm ideas, explore additional features, and research practical implementation choices—including free APIs, cost trade-offs, and efficient ways to integrate text processing and speech-to-text.
+- **Across team communication:** We also used Wispr Flow for day-to-day communication between teammates, including messages shared through WhatsApp.
+- **How much we used it:** Approximately **60–70% of our development workflow** involved Wispr Flow, from early ideation through implementation and collaboration.
+- **In the product:** Kaam Ki Rasid does not use Wispr Flow at runtime yet. Its API remains a possible future speech-engine integration, if access becomes available.
 
 ## Known Limitations & What's Next
 
@@ -436,8 +438,9 @@ India Runs on Voice is about building by talking, not typing.
 
 | Name | Role |
 |---|---|
-| REPLACE_NAME | REPLACE_ROLE |
-| REPLACE_NAME | REPLACE_ROLE |
+| **Sanjay Utchula** | Team Leader |
+| **Umesh Yenugula** | Team Member |
+| **Sandeep Thummala** | Team Member |
 
 ## License
 
