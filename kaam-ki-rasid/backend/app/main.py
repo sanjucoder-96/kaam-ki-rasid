@@ -1,0 +1,1484 @@
+"""Kaam Ki Rasid - FastAPI app. Serves the web app and the call API."""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import io
+import logging
+import os
+import re
+import secrets
+import threading
+import time
+from collections import OrderedDict
+from contextlib import asynccontextmanager
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from urllib.parse import parse_qsl
+from zoneinfo import ZoneInfo
+
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import config, letters, llm, pdfgen, phone, rules, seal, speech, verify_page
+from . import prompts as P
+from .dialogue import Call, Services
+from .nlu.translit import is_latin, to_roman
+from .seed import sample_records
+from .store import Store
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+logging.getLogger("fontTools").setLevel(logging.WARNING)
+log = logging.getLogger("kkr")
+
+TZ = ZoneInfo(config.TIMEZONE)
+store = Store(config.DATA_DIR)
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    log.info("Data dir: %s", config.DATA_DIR)
+    log.info("Voice: %s | Extractor: %s | Helper PIN: %s | Phone line: %s",
+             "Sarvam AI" if speech.enabled() else "browser (no key)", config.llm_provider() or "rules (no key)",
+             "on" if auth_on() else "off", "Twilio" if phone.enabled() else "off")
+    try:
+        _seed_once()
+    except Exception as e:  # noqa: BLE001
+        log.warning("Could not seed sample data: %s", e)
+    yield
+
+
+app = FastAPI(title="Kaam Ki Rasid", version="1.4.0", lifespan=lifespan)
+
+_calls: "OrderedDict[str, Call]" = OrderedDict()
+_calls_lock = threading.RLock()              # guards the _calls table only
+_call_locks: dict[str, threading.Lock] = {}  # one lock per call, so callers never wait on each other
+_tts_cache: "OrderedDict[tuple, bytes]" = OrderedDict()
+_spoken: "OrderedDict[tuple, None]" = OrderedDict()  # lines the agent said: the only text /api/tts will voice
+_spoken_lock = threading.Lock()
+
+MAX_AUDIO = 25 * 1024 * 1024   # a whole call recording
+MAX_STT = 4 * 1024 * 1024      # one utterance: at most 25 s of 16 kHz WAV, about 0.8 MB
+MAX_IMAGE = 12 * 1024 * 1024
+AUDIO_EXT = {"audio/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "m4a", "audio/mpeg": "mp3", "audio/wav": "wav",
+             "audio/x-wav": "wav", "audio/wave": "wav", "video/webm": "webm"}
+STATES = rules.STATES  # Bihar, Jharkhand, Odisha, Andhra Pradesh, Telangana, Karnataka
+
+
+# ---------------------------------------------------------------- helper PIN (optional)
+AUTH_COOKIE = "kkr_helper"
+SESSION_SECONDS = 12 * 3600
+OPEN_PATHS = {"/api/health", "/api/config", "/api/login", "/api/logout"}
+OPEN_PREFIXES = ("/api/verify/",)  # receipt checks are public, like the /v/ page
+_failed: dict[str, list[float]] = {}      # client ip -> recent failed PIN attempts
+_secret: bytes | None = None
+_secret_lock = threading.Lock()
+
+
+def auth_on() -> bool:
+    return bool(config.HELPER_PIN)
+
+
+def _session_secret() -> bytes:
+    """A random key kept in the data volume, so a sign-in survives a restart of the app."""
+    global _secret
+    with _secret_lock:
+        if _secret is None:
+            path = config.DATA_DIR / "session.key"
+            try:
+                data = path.read_bytes()
+                if len(data) < 32:
+                    raise ValueError("short key")
+            except (OSError, ValueError):
+                data = secrets.token_bytes(32)
+                try:
+                    path.write_bytes(data)
+                    os.chmod(path, 0o600)
+                except OSError as e:
+                    log.warning("Could not save the sign-in key (sign-ins will end on restart): %s", e)
+            _secret = data
+        return _secret
+
+
+def _sign(exp: int) -> str:
+    # The PIN is part of the key, so changing HELPER_PIN signs everyone out.
+    key = _session_secret() + config.HELPER_PIN.encode()
+    return hmac.new(key, f"kkr-helper:{exp}".encode(), hashlib.sha256).hexdigest()
+
+
+def _new_token() -> str:
+    exp = int(time.time()) + SESSION_SECONDS
+    return f"{exp}.{_sign(exp)}"
+
+
+def _token_ok(tok: str) -> bool:
+    exp_s, _, sig = (tok or "").partition(".")
+    if not exp_s.isdigit() or not sig or int(exp_s) < time.time():
+        return False
+    return hmac.compare_digest(sig, _sign(int(exp_s)))
+
+
+def _signed_in(request: Request) -> bool:
+    return not auth_on() or _token_ok(request.cookies.get(AUTH_COOKIE) or "")
+
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    path = request.url.path
+    if path.startswith("/api/") and path not in OPEN_PATHS and not path.startswith(OPEN_PREFIXES) \
+            and not _signed_in(request):
+        resp = JSONResponse({"detail": "helper_login_required"}, status_code=401)
+    else:
+        resp = await call_next(request)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "DENY")
+    resp.headers.setdefault("Referrer-Policy", "same-origin")
+    if path.startswith("/api/"):
+        resp.headers.setdefault("Cache-Control", "no-store")  # names, phone numbers and recordings
+    return resp
+
+
+def now() -> datetime:
+    n = datetime.now(TZ)
+    if config.DEMO_TODAY:
+        try:
+            d = date.fromisoformat(config.DEMO_TODAY)
+            return n.replace(year=d.year, month=d.month, day=d.day)
+        except ValueError:
+            pass
+    return n
+
+
+store.clock = lambda: now().isoformat(timespec="seconds")
+
+
+def _req_dir(rid: str) -> Path:
+    return store.media_dir / rid
+
+
+# ---------------------------------------------------------------- receipt checks (see seal.py)
+_HOST_RE = re.compile(r"[A-Za-z0-9.\-]{1,253}(:\d{1,5})?|\[[0-9A-Fa-f:.]{2,45}\](:\d{1,5})?")
+PUBLIC_URL_RE = re.compile(r"https?://[A-Za-z0-9.\-]{1,253}(:\d{1,5})?(/[A-Za-z0-9._~\-/]*)?")
+RECEIPT_RE = re.compile(r"[A-Z0-9-]{1,40}")
+
+
+def _origin_of(request: Request) -> str:
+    """The address the helper used to open the app, e.g. a tunnel's https address."""
+    host = request.headers.get("host", "")
+    if not _HOST_RE.fullmatch(host):
+        return ""
+    proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    return f"{proto if proto in ('http', 'https') else request.url.scheme}://{host}"
+
+
+def _verify_base(origin: str = "") -> str:
+    return (store.get_settings().get("public_url") or config.PUBLIC_URL or origin or "http://localhost:8080").rstrip("/")
+
+
+def _first_line(rid: str) -> dict | None:
+    return next((e for e in store.chain_for(rid) if e["kind"] == "request"), None)
+
+
+def _verify_path(rid: str, line: dict) -> str:
+    return f"/v/{rid}?h={line['hash'][:seal.QR_CODE]}&n={line['seq']}"
+
+
+def _verify_info(rec: dict, origin: str = "") -> dict | None:
+    """What the PDF prints: the QR code's address, the fingerprint and the line number."""
+    line = _first_line(rec["id"])
+    if not line:
+        return None  # sample data and receipts from before sealing
+    base = _verify_base(origin)
+    return {"url": base + _verify_path(rec["id"], line), "base": base, "code": seal.groups(line["hash"]),
+            "line": line["seq"]}
+
+
+def _make_application(rec: dict, origin: str = "") -> dict:
+    return pdfgen.make_application(rec, _req_dir(rec["id"]), verify=_verify_info(rec, origin))
+
+
+def _make_allowance(rec: dict, origin: str = "") -> dict:
+    return pdfgen.make_allowance(rec, _req_dir(rec["id"]), store.get_settings(), verify=_verify_info(rec, origin))
+
+
+def _make_letter(kind: str, rec: dict, origin: str = "", as_of: date | None = None) -> dict:
+    return letters.make_letter(kind, rec, _req_dir(rec["id"]), store.get_settings(), verify=_verify_info(rec, origin),
+                               today=as_of or now().date(), demo_date=as_of)
+
+
+def _clock(as_of: date | None = None):
+    """now(), or for a demo check-in that jumped ahead, the same time of day on that date."""
+    if not as_of:
+        return now
+    return lambda: now().replace(year=as_of.year, month=as_of.month, day=as_of.day)
+
+
+def services(origin: str = "", as_of: date | None = None) -> Services:
+    """`origin`: the address the call was started from, used in the receipt's QR code if no public address is set.
+    `as_of`: demo only (DEMO_TOOLS), a check-in call that acts as if today were its deadline. Everything it saves
+    is marked as a demo, and the record book still notes the real time."""
+    return Services(
+        now=_clock(as_of), settings=store.get_settings, next_receipt_id=store.next_receipt_id,
+        save_request=store.save_new_receipt, update_request=store.update_request, get_request=store.get_request,
+        add_checkin=store.add_checkin, update_case=store.update_case, delete_phone_data=store.delete_phone_data,
+        add_sms=store.add_sms,
+        make_application=lambda rec: _make_application(rec, origin),
+        make_allowance=lambda rec: _make_allowance(rec, origin),
+        make_letter=lambda kind, rec: _make_letter(kind, rec, origin, as_of),
+        llm_extract=llm.extract if config.llm_provider() else None, demo_date=as_of)
+
+
+def _seed_once():
+    s = store.get_settings()
+    if not config.SEED_SAMPLE_DATA or s.get("samples_seeded"):
+        return
+    load_samples()
+    store.put_settings({"samples_seeded": True})
+
+
+def load_samples() -> int:
+    n = 0
+    for rec in sample_records(now()):
+        if store.get_request(rec["id"]):
+            continue
+        store.save_request(rec)
+        files = _make_application(rec)
+        store.update_request(rec["id"], files)
+        n += 1
+    return n
+
+
+# ---------------------------------------------------------------- views
+def _file_url(rid: str, name: str) -> str:
+    return f"/api/requests/{rid}/files/{name}"
+
+
+def _seal_view(rec: dict, line: dict | None) -> dict | None:
+    if not line:
+        return None
+    rid = rec["id"]
+    return {"line": line["seq"], "code": seal.groups(line["hash"]), "path": _verify_path(rid, line),
+            "qr": f"/api/requests/{rid}/qr.svg", "details_ok": seal.details_ok(rec, line),
+            "demo_changed": bool(rec.get("demo_tampered"))}
+
+
+_UNSET = object()
+
+
+def view(rec: dict, line=_UNSET) -> dict:
+    """What the web app gets for a receipt. `line`: its first line in the record book, if already looked up."""
+    today = now().date()
+    due = date.fromisoformat(rec["due_date"]) if rec.get("due_date") else None
+    status = rec.get("status") or "waiting"
+    display = "overdue" if (status == "waiting" and due and today > due) else status
+    color = {"work_given": "green", "waiting": "amber", "overdue": "red", "incomplete": "grey"}.get(display, "amber")
+    rid = rec["id"]
+    rel_local = P.REL.get(P.norm_lang(rec.get("lang")), {})
+    names = [{"name": n["name"], "rel": n.get("rel"), "rel_local": rel_local.get(n.get("rel") or "", n.get("rel")),
+              "roman": n["name"] if is_latin(n["name"]) else to_roman(n["name"])} for n in rec.get("names") or []]
+    out = {k: v for k, v in rec.items() if k not in (
+        "application_pdf", "application_png", "allowance_pdf", "stamped_photo", "job_card_photo", "audio", "seal",
+        "demo_tampered", "letters")}
+    settings = store.get_settings()
+    case = rec.get("case") or {}
+    dates = rules.case_dates(rec, settings)
+    out.update({
+        "names": names,
+        "village_roman": (rec["village"] if is_latin(rec["village"]) else to_roman(rec["village"]))
+        if rec.get("village") else None,
+        "display_status": display,
+        "color": color,
+        "days_left": (due - today).days if due else None,
+        "checkin_before": (due - timedelta(days=5)).isoformat() if due else None,
+        "checkin_due": due.isoformat() if due else None,
+        "steps": rules.case_steps(rec, settings, today),
+        "checkins_open": _open_checkins(rec, dates, today),
+        "calls_stopped": bool(case.get("calls_stopped_on")),
+        "job_card_photo": bool(rec.get("job_card_photo")),
+        "seal": _seal_view(rec, _first_line(rid) if line is _UNSET else line),
+        "urls": {
+            "application_pdf": _file_url(rid, "application.pdf") if rec.get("application_pdf") else None,
+            "application_png": _file_url(rid, "application.png") if rec.get("application_png") else None,
+            "allowance_pdf": _file_url(rid, "allowance.pdf") if rec.get("allowance_pdf") else None,
+            "stamped_photo": _file_url(rid, "stamped") if rec.get("stamped_photo") else None,
+            "job_card_photo": _file_url(rid, "jobcard") if rec.get("job_card_photo") else None,
+            "audio": [_file_url(rid, f"audio-{i}") for i, _ in enumerate(rec.get("audio") or [])],
+            "letters": {k: _file_url(rid, f"letter-{k}.pdf") for k in (rec.get("letters") or {})},
+        },
+    })
+    return out
+
+
+def _open_checkins(rec: dict, dates: dict, today: date) -> dict:
+    """The check-in calls a helper can start for this receipt now, with the date each is due."""
+    if rec.get("incomplete_reason") or not rec.get("due_date") or rec.get("status") == "incomplete":
+        return {}
+    case = rec.get("case") or {}
+    late = rec.get("status") == "overdue" or (dates.get("due") and today >= dates["due"])
+    out = {"due": dates.get("due")} if late else {"before": dates.get("before"), "due": dates.get("due")}
+    if case.get("grievance") and not case.get("resolved_on"):
+        out.update(enquiry=dates.get("enquiry"), resolve=dates.get("resolve"))
+    if rec.get("status") == "work_given":
+        out = {"wages": dates.get("wages")} if not case.get("wages_paid_on") else {}
+    return {k: v.isoformat() for k, v in out.items() if v}
+
+
+def _remember_spoken(msgs: list[dict]) -> None:
+    with _spoken_lock:
+        for m in msgs or []:
+            lang = m.get("lang") or "hi"
+            for text in (m.get("speak"), m.get("text")):
+                if text:
+                    _spoken[(text, lang)] = None
+                    _spoken.move_to_end((text, lang))
+        while len(_spoken) > 5000:
+            _spoken.popitem(last=False)
+
+
+def _call_response(call: Call, resp: dict) -> dict:
+    _remember_spoken(resp.get("agent"))
+    if resp.get("receipt"):
+        rec = store.get_request(resp["receipt"]["id"])
+        resp["receipt"] = view(rec) if rec else None
+    if resp.get("allowance") and call.request_id:
+        resp["allowance"] = {"url": _file_url(call.request_id, "allowance.pdf")}
+    if resp.get("letter") and call.request_id:
+        resp["letter"] = {k: _file_url(call.request_id, f"letter-{k}.pdf") for k in resp["letter"]}
+    if call.request_id and store.get_request(call.request_id):
+        resp["request"] = view(store.get_request(call.request_id))
+    resp["keypad"] = None if resp.get("ended") else phone.hint_for(call.state, call.pending)
+    return resp
+
+
+def _get_call(cid: str) -> Call:
+    with _calls_lock:
+        call = _calls.get(cid)
+    if not call:
+        raise HTTPException(404, "call not found")
+    return call
+
+
+def _lock_for(cid: str) -> threading.Lock:
+    with _calls_lock:
+        return _call_locks.setdefault(cid, threading.Lock())
+
+
+# ---------------------------------------------------------------- API
+@app.get("/api/health")
+def health():
+    return {"ok": True}
+
+
+class Login(BaseModel):
+    pin: str = Field(max_length=64)
+
+
+@app.post("/api/login")
+def login(body: Login, request: Request):
+    if not auth_on():
+        return {"ok": True, "auth": False}
+    ip = request.client.host if request.client else "?"
+    recent = [t for t in _failed.get(ip, []) if t > time.time() - 300]
+    if len(recent) >= 5:
+        raise HTTPException(429, "Too many wrong PINs. Wait five minutes.")
+    if not hmac.compare_digest(body.pin.strip().encode(), config.HELPER_PIN.encode()):
+        _failed[ip] = recent + [time.time()]
+        raise HTTPException(401, "Wrong PIN")
+    _failed.pop(ip, None)
+    # Behind an HTTPS host such as Render, the app itself sees plain http: trust the proxy's header for this flag.
+    https = request.url.scheme == "https" or \
+        request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower() == "https"
+    resp = JSONResponse({"ok": True, "auth": True})
+    resp.set_cookie(AUTH_COOKIE, _new_token(), max_age=SESSION_SECONDS, httponly=True, samesite="strict",
+                    secure=https)
+    return resp
+
+
+@app.post("/api/logout")
+def logout():
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(AUTH_COOKIE)
+    return resp
+
+
+@app.get("/api/config")
+def get_config(request: Request):
+    if not _signed_in(request):
+        return {"app": "Kaam Ki Rasid", "version": app.version, "auth": True, "signed_in": False}
+    return {
+        "auth": auth_on(), "signed_in": True,
+        "app": "Kaam Ki Rasid", "version": app.version,
+        "voice": "sarvam" if speech.enabled() else "browser",
+        "extractor": config.llm_provider() or "rules",
+        "today": now().date().isoformat(),
+        "demo_today": bool(config.DEMO_TODAY),
+        "demo_tools": config.DEMO_TOOLS,
+        "public_url": store.get_settings().get("public_url") or config.PUBLIC_URL,
+        "phone": {"on": phone.enabled(), "dial": phone.can_dial() and bool(config.TWILIO_NUMBER),
+                  "number": config.TWILIO_NUMBER, "odia": phone.enabled() and phone.odia_ok(),
+                  "languages": phone.menu_languages() if phone.enabled() else [],
+                  "record": phone.can_dial() and config.PHONE_RECORD},
+        # the call languages: code, native name, English name, the browser's speech code, and whether a real
+        # phone call can run in it here (Odia needs Sarvam on the phone line)
+        "languages": [{"code": c, "label": P.NAMES[c], "en": P.NAMES_EN[c], "stt": P.BCP47[c], "html": P.HTML_LANG[c],
+                       "months": P.MONTHS[c], "phone": phone.enabled() and phone.lang_ok(c)} for c in P.LANGS],
+        "states": list(STATES),
+        "settings": store.get_settings(),
+    }
+
+
+class StartCall(BaseModel):
+    kind: str = "request"
+    lang: str = "hi"
+    caller_id: str | None = Field(None, max_length=40)
+    request_id: str | None = Field(None, max_length=40)
+    which: str | None = None
+    jump: bool = False  # demo only: a check-in call that acts as if today were its deadline
+
+
+class Turn(BaseModel):
+    keys: str | None = Field(None, max_length=40, pattern=r"^[0-9*#]+$")  # the keypad, as on the phone line
+    transcript: str | None = Field(None, max_length=2000)
+    confidence: float | None = None
+    peak: float | None = None
+    event: str | None = Field(None, max_length=40)
+    stt_lang: str | None = Field(None, max_length=20)
+    stt_prob: float | None = None
+
+
+class Lang(BaseModel):
+    lang: str = Field(max_length=10)
+
+
+def _checkin_plan(rec: dict, which: str, jump: bool) -> tuple[str, date | None]:
+    """Which check-in call may start now, and for a demo jump, the date it acts as of."""
+    if rec.get("status") == "incomplete" or not rec.get("due_date"):
+        raise HTTPException(400, "incomplete requests have no check-in calls")
+    case = rec.get("case") or {}
+    if case.get("calls_stopped_on"):
+        raise HTTPException(409, "The worker asked for no more calls on this receipt.")
+    if which not in rules.CHECKIN_KINDS:
+        raise HTTPException(400, f"which: must be one of {', '.join(rules.CHECKIN_KINDS)}")
+    if which in ("enquiry", "resolve") and not case.get("grievance"):
+        raise HTTPException(400, "No complaint has been filed for this receipt yet.")
+    if which == "wages" and rec.get("status") != "work_given":
+        raise HTTPException(400, "Wage check-ins are for receipts where work was given.")
+    if which in ("before", "due") and rec.get("status") == "work_given":
+        raise HTTPException(400, "Work was already given on this receipt.")
+    if not jump:
+        return which, None
+    if not config.DEMO_TOOLS:
+        raise HTTPException(403, "demo tools are off (DEMO_TOOLS=false)")
+    day = rules.checkin_date(rec, which, store.get_settings())
+    return which, (day if day and day > now().date() else None)
+
+
+@app.post("/api/calls")
+def start_call(body: StartCall, request: Request):
+    settings = store.get_settings()
+    caller = (body.caller_id or settings.get("caller_id") or "").strip()
+    if body.kind == "checkin":
+        rec = store.get_request(body.request_id) if body.request_id else None
+        if not rec:
+            raise HTTPException(404, "request not found")
+        which, as_of = _checkin_plan(rec, body.which or "due", body.jump)
+        call = Call(services(_origin_of(request), as_of), kind="checkin", lang=rec.get("lang", "hi"),
+                    caller_id=rec.get("phone", ""), request_id=rec["id"], which=which)
+    else:
+        call = Call(services(_origin_of(request)), kind="request", lang=P.norm_lang(body.lang), caller_id=caller)
+    resp = call.start()
+    if call.svc.demo_date:
+        resp["demo_date"] = call.svc.demo_date.isoformat()
+    with _calls_lock:
+        _calls[call.id] = call
+        while len(_calls) > 200:
+            old_id, _ = _calls.popitem(last=False)
+            _call_locks.pop(old_id, None)
+    return _call_response(call, resp)
+
+
+@app.post("/api/calls/{cid}/turn")
+def call_turn(cid: str, body: Turn):
+    call = _get_call(cid)
+    with _lock_for(cid):
+        try:
+            if body.keys:  # the same meanings as on the real phone line (phone.keypad_text)
+                text = phone.keypad_text(call.state, call.pending, body.keys,
+                                         rules.default_state_for(call.lang, store.get_settings()))
+                resp = call.turn(text, event=None if text else "unclear", shown=f"⌨ {body.keys}")
+            else:
+                resp = call.turn(body.transcript, confidence=body.confidence, peak=body.peak, event=body.event,
+                                 stt_lang=body.stt_lang, stt_prob=body.stt_prob)
+        except Exception:  # noqa: BLE001 - a bug on our side must not cut the caller off
+            log.exception("Call %s: turn failed in state %s; asking again", cid, call.state)
+            resp = call.recover()
+    return _call_response(call, resp)
+
+
+@app.post("/api/calls/{cid}/language")
+def call_language(cid: str, body: Lang):
+    """The helper's language menu: the call goes on in this language (it never switches by itself)."""
+    if body.lang not in P.LANGS:
+        raise HTTPException(400, f"lang: must be one of {', '.join(P.LANGS)}")
+    call = _get_call(cid)
+    with _lock_for(cid):
+        resp = call.set_language(body.lang)
+    return _call_response(call, resp)
+
+
+@app.post("/api/calls/{cid}/hangup")
+def call_hangup(cid: str):
+    call = _get_call(cid)
+    with _lock_for(cid):
+        resp = call.hangup()
+    return _call_response(call, resp)
+
+
+def _save_image(data: bytes, path_no_ext: Path) -> Path:
+    path_no_ext.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        from PIL import Image, ImageOps
+
+        img = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGB")
+        img.thumbnail((1600, 1600))
+        out = path_no_ext.with_suffix(".jpg")
+        img.save(out, "JPEG", quality=85)  # re-encoding drops EXIF/location metadata
+        return out
+    except Exception:  # noqa: BLE001 - keep the original if Pillow can't read it (e.g. HEIC)
+        out = path_no_ext.with_suffix(".bin")
+        out.write_bytes(data)
+        return out
+
+
+def _photo_turn(call: Call, data: bytes) -> dict:
+    with _lock_for(call.id):
+        if not call.accepts_photo():
+            # e.g. before consent or after the receipt: nothing is stored
+            return _call_response(call, call.photo_not_now())
+        path = _save_image(data, store.media_dir / "calls" / call.id / "jobcard")
+        return _call_response(call, call.photo_uploaded(str(path)))
+
+
+@app.post("/api/calls/{cid}/photo")
+async def call_photo(cid: str, file: UploadFile = File(...)):
+    call = _get_call(cid)
+    data = await file.read()
+    if not data or len(data) > MAX_IMAGE:
+        raise HTTPException(400, "image missing or too large")
+    # in a worker thread: waiting for the call's lock or re-encoding the photo must not stall other callers
+    return await run_in_threadpool(_photo_turn, call, data)
+
+
+@app.get("/api/requests")
+def list_requests():
+    lines = store.request_lines()
+    recs = [view(r, lines.get(r["id"])) for r in store.list_requests()]
+    villages: dict[str, dict] = {}
+    for r in recs:
+        if r["display_status"] == "incomplete":
+            continue
+        key = r.get("village") or "—"
+        v = villages.setdefault(key, {"village": key, "village_roman": r.get("village_roman"), "total": 0,
+                                      "waiting": 0, "overdue": 0, "work_given": 0})
+        v["total"] += 1
+        v[r["display_status"]] = v.get(r["display_status"], 0) + 1
+    book = seal.check_chain(store.chain_all())
+    return {"requests": recs, "villages": sorted(villages.values(), key=lambda v: (-v["overdue"], -v["total"])),
+            "sms": store.list_sms(), "today": now().date().isoformat(),
+            "book": {"lines": book["entries"], "ok": book["ok"], "broken_at": book["broken_at"],
+                     "head": seal.groups(book["head"] or "")}}
+
+
+@app.get("/api/requests/{rid}")
+def get_request(rid: str):
+    rec = store.get_request(rid)
+    if not rec:
+        raise HTTPException(404, "not found")
+    return view(rec)
+
+
+@app.delete("/api/requests/{rid}")
+def delete_request(rid: str):
+    if not store.delete_request(rid, by="helper"):
+        raise HTTPException(404, "not found")
+    return {"deleted": rid}
+
+
+def _save_audio(rid: str, data: bytes, ctype: str) -> dict:
+    if not store.get_request(rid):
+        raise HTTPException(404, "not found")
+    if ctype not in AUDIO_EXT:
+        ctype = "audio/webm"  # only ever serve recordings back as audio
+    d = _req_dir(rid)
+    d.mkdir(parents=True, exist_ok=True)
+    path = d / f"call-{secrets.token_hex(4)}.{AUDIO_EXT[ctype]}"  # a new name each time: nothing is overwritten
+    path.write_bytes(data)
+    rec = store.add_audio(rid, {"path": str(path), "type": ctype, "bytes": len(data),
+                                "t": now().isoformat(timespec="seconds")})
+    if rec is None:  # deleted meanwhile
+        path.unlink(missing_ok=True)
+        raise HTTPException(404, "not found")
+    return view(rec)
+
+
+@app.post("/api/requests/{rid}/audio")
+async def upload_audio(rid: str, file: UploadFile = File(...)):
+    if not store.get_request(rid):
+        raise HTTPException(404, "not found")
+    data = await file.read()
+    if not data or len(data) > MAX_AUDIO:
+        raise HTTPException(400, "audio missing or too large")
+    ctype = (file.content_type or "").split(";")[0].strip().lower()
+    return await run_in_threadpool(_save_audio, rid, data, ctype)
+
+
+def _save_stamped(rid: str, data: bytes) -> dict:
+    if not store.get_request(rid):
+        raise HTTPException(404, "not found")
+    path = _save_image(data, _req_dir(rid) / f"stamped-{secrets.token_hex(4)}")
+    rec = store.set_stamped(rid, str(path))
+    if rec is None:
+        path.unlink(missing_ok=True)
+        raise HTTPException(404, "not found")
+    return view(rec)
+
+
+@app.post("/api/requests/{rid}/stamped")
+async def upload_stamped(rid: str, file: UploadFile = File(...)):
+    if not store.get_request(rid):
+        raise HTTPException(404, "not found")
+    data = await file.read()
+    if not data or len(data) > MAX_IMAGE:
+        raise HTTPException(400, "image missing or too large")
+    return await run_in_threadpool(_save_stamped, rid, data)
+
+
+@app.get("/api/requests/{rid}/files/{name}")
+def get_file(rid: str, name: str):
+    rec = store.get_request(rid)
+    if not rec:
+        raise HTTPException(404, "not found")
+    key = {"application.pdf": "application_pdf", "application.png": "application_png",
+           "allowance.pdf": "allowance_pdf", "stamped": "stamped_photo", "jobcard": "job_card_photo"}.get(name)
+    media_type = None
+    if key:
+        path = rec.get(key)
+    elif name.startswith("letter-") and name.endswith(".pdf"):
+        path = (rec.get("letters") or {}).get(name[7:-4])
+    elif name.startswith("audio-") and name[6:].isdigit():
+        items = rec.get("audio") or []
+        i = int(name[6:])
+        if i >= len(items):
+            raise HTTPException(404, "not found")
+        path = items[i]["path"]
+        media_type = items[i].get("type") if items[i].get("type") in AUDIO_EXT else "application/octet-stream"
+    else:
+        raise HTTPException(404, "not found")
+    if not path or not Path(path).exists():
+        raise HTTPException(404, "not found")
+    p = Path(path).resolve()
+    if not p.is_relative_to(store.media_dir.resolve()):
+        raise HTTPException(403, "forbidden")
+    if not media_type:
+        media_type = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg"}.get(p.suffix,
+                                                                                               "application/octet-stream")
+    filename = f"{rid}-{name}" if name.endswith(".pdf") else None
+    return FileResponse(str(p), media_type=media_type, filename=filename,
+                        content_disposition_type="inline")
+
+
+@app.get("/api/requests/{rid}/qr.svg")
+def receipt_qr(rid: str, request: Request):
+    line = _first_line(rid)
+    if not line or not store.get_request(rid):
+        raise HTTPException(404, "not found")
+    import segno
+
+    buf = io.BytesIO()
+    segno.make(_verify_base(_origin_of(request)) + _verify_path(rid, line), error="m", micro=False).save(
+        buf, kind="svg", scale=5, border=2, dark="#1f2937", xmldecl=False, title=f"{rid}: check this receipt")
+    return Response(buf.getvalue(), media_type="image/svg+xml",
+                    headers={"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'"})
+
+
+@app.post("/api/requests/{rid}/tamper")
+def demo_tamper(rid: str):
+    """Demo only: change the receipt's dates in the database the way a dishonest edit would (two days later, so
+    the 15-day clock moves), so the check page turns red. Press again to put them back."""
+    if not config.DEMO_TOOLS:
+        raise HTTPException(403, "demo tools are off (DEMO_TOOLS=false)")
+    rec = store.get_request(rid)
+    if not rec:
+        raise HTTPException(404, "not found")
+    if not rec.get("seal"):
+        raise HTTPException(400, "only receipts made in a call have a fingerprint")
+    if rec.get("demo_tampered"):
+        changes = dict(rec["demo_tampered"], demo_tampered=None)
+    else:
+        created = datetime.fromisoformat(rec["created_at"]) + timedelta(days=2)
+        due = date.fromisoformat(rec["due_date"]) + timedelta(days=2) if rec.get("due_date") else None
+        changes = {"demo_tampered": {"created_at": rec["created_at"], "due_date": rec.get("due_date")},
+                   "created_at": created.isoformat(timespec="seconds"), "due_date": due.isoformat() if due else None}
+    rec = store.update_request(rid, changes)
+    if not rec:
+        raise HTTPException(404, "not found")
+    return view(rec)
+
+
+class CaseUpdate(BaseModel):
+    """What a helper learns later: when the union filed the complaint and its registration number, the date of an
+    order on it, the real muster-roll closing date, or that the worker wants calls again."""
+    grievance_filed_on: str | None = Field(None, max_length=10)
+    grievance_reg_no: str | None = Field(None, max_length=40)
+    order_on: str | None = Field(None, max_length=10)
+    muster_closed_on: str | None = Field(None, max_length=10)
+    calls_stopped: bool | None = None
+
+
+def _case_date(name: str, v: str | None, rec: dict) -> str | None:
+    if not v:
+        return None
+    try:
+        d = date.fromisoformat(v)
+    except ValueError:
+        raise HTTPException(400, f"{name}: must be a date like 2026-12-28")
+    made = date.fromisoformat(rec["created_at"][:10])
+    if not made <= d <= made + timedelta(days=400):
+        raise HTTPException(400, f"{name}: must be between the receipt's date and a year after it")
+    return d.isoformat()
+
+
+@app.put("/api/requests/{rid}/case")
+def put_case(rid: str, body: CaseUpdate):
+    rec = store.get_request(rid)
+    if not rec:
+        raise HTTPException(404, "not found")
+    if rec.get("status") == "incomplete" or not rec.get("due_date"):
+        raise HTTPException(400, "incomplete requests have no deadlines")
+    case = rec.get("case") or {}
+    given = body.model_fields_set
+    changes: dict = {}
+    if "grievance_filed_on" in given or "grievance_reg_no" in given:
+        g = dict(case.get("grievance") or {})
+        if "grievance_filed_on" in given:
+            filed = _case_date("grievance_filed_on", body.grievance_filed_on, rec)
+            if not filed:
+                raise HTTPException(400, "grievance_filed_on: enter the date the complaint was submitted")
+            g["filed_on"] = filed
+            g.setdefault("via", "helper")
+        if not g.get("filed_on"):
+            raise HTTPException(400, "Enter the date the complaint was submitted first.")
+        if "grievance_reg_no" in given:
+            g["reg_no"] = _text("grievance_reg_no", body.grievance_reg_no, 40) or None
+        changes["grievance"] = g
+    if "order_on" in given:
+        if not (case.get("grievance") or changes.get("grievance")):
+            raise HTTPException(400, "An order date needs a complaint first.")
+        on = _case_date("order_on", body.order_on, rec)
+        changes["order"] = {"on": on} if on else None
+    if "muster_closed_on" in given:
+        if rec.get("status") != "work_given":
+            raise HTTPException(400, "The muster roll date is for receipts where work was given.")
+        closed = _case_date("muster_closed_on", body.muster_closed_on, rec)
+        changes["wages"] = {"muster_closed_on": closed} if closed else None
+    if "calls_stopped" in given and body.calls_stopped is not None:
+        changes["calls_stopped_on"] = now().date().isoformat() if body.calls_stopped else None
+    if not changes:
+        raise HTTPException(400, "nothing to change")
+    rec = store.update_case(rid, changes, "helper")
+    if not rec:
+        raise HTTPException(404, "not found")
+    return view(rec)
+
+
+@app.post("/api/requests/{rid}/letters/{kind}")
+def draft_letter(rid: str, kind: str, request: Request):
+    """Draft (or draft again, e.g. after the registration number is in) one of the letters for a later deadline."""
+    if kind not in letters.KINDS:
+        raise HTTPException(404, "not found")
+    rec = store.get_request(rid)
+    if not rec:
+        raise HTTPException(404, "not found")
+    case = rec.get("case") or {}
+    if kind in ("grievance", "escalation") and not case.get("grievance"):
+        raise HTTPException(400, "No complaint has been filed for this receipt yet.")
+    if kind == "appeal" and not case.get("order"):
+        raise HTTPException(400, "Enter the date of the order first: the 45 days for an appeal run from it.")
+    if kind == "wages" and rec.get("status") != "work_given":
+        raise HTTPException(400, "Wage claims are for receipts where work was given.")
+    today = now().date().isoformat()
+    if kind == "escalation" and not case.get("escalation"):
+        rec = store.update_case(rid, {"escalation": {"drafted_on": today, "to": "district"}}, "escalation") or rec
+    if kind == "appeal":
+        rec = store.update_case(rid, {"appeal": {"drafted_on": today}}, "appeal") or rec
+    files = _make_letter(kind, rec, _origin_of(request))
+    rec = store.update_request(rid, {"letters": {**(rec.get("letters") or {}), **files}})
+    if not rec:
+        raise HTTPException(404, "not found")
+    return view(rec)
+
+
+@app.get("/api/book")
+def record_book():
+    """The whole record book (fingerprints only, no personal data), e.g. for the union to keep a copy."""
+    lines = store.chain_all()
+    return {"check": seal.check_chain(lines), "lines": lines}
+
+
+# ---------------------------------------------------------------- the phone line (see phone.py)
+_phone_sids: "OrderedDict[str, str]" = OrderedDict()   # the phone line's id for a call (CallSid) -> our call id
+_phone_meta: "OrderedDict[str, dict]" = OrderedDict()  # our call id -> direction, times, outcome (live panel)
+_dials: list[tuple[float, str]] = []                   # (time, number) of calls the app placed, for the limits
+_dials_lock = threading.Lock()
+DIALS_PER_HOUR = 30
+REDIAL_SECONDS = 90
+LIVE_SECONDS = 180  # an ended call stays on the live panel this long
+
+
+def _xml(body: str) -> Response:
+    return Response(body, media_type="application/xml", headers={"Cache-Control": "no-store"})
+
+
+async def _twilio_form(request: Request) -> list[tuple[str, str]]:
+    # parsed by hand so empty values are kept: they are part of the signature
+    body = await request.body()
+    if len(body) > 64 * 1024:
+        raise HTTPException(413, "too large")
+    return parse_qsl(body.decode("utf-8", "replace"), keep_blank_values=True)
+
+
+def _phone_base(request: Request) -> str:
+    return _verify_base(_origin_of(request))
+
+
+async def _phone_request(request: Request) -> dict:
+    """Every phone webhook: the line must be on and the request signed by Twilio."""
+    if not phone.enabled():
+        raise HTTPException(404, "not found")
+    pairs = await _twilio_form(request)
+    q = request.url.query
+    tail = request.url.path + (f"?{q}" if q else "")
+    origin = _origin_of(request)
+    urls = [b + tail for b in dict.fromkeys([origin, _verify_base(origin)]) if b]
+    if not phone.signature_ok(urls, pairs, request.headers.get("x-twilio-signature", "")):
+        log.warning("Phone webhook %s with a bad signature", request.url.path)
+        raise HTTPException(403, "bad signature")
+    return dict(pairs)
+
+
+def _register_phone(call: Call, sid: str | None, direction: str) -> None:
+    with _calls_lock:
+        _calls[call.id] = call
+        while len(_calls) > 200:
+            old_id, _ = _calls.popitem(last=False)
+            _call_locks.pop(old_id, None)
+        _phone_meta.setdefault(call.id, {"direction": direction, "started": time.time(), "answered": None,
+                                         "ended_at": None, "outcome": None})
+        while len(_phone_meta) > 200:
+            _phone_meta.popitem(last=False)
+        if sid:
+            call.phone_sid = sid
+            _phone_sids[sid] = call.id
+            while len(_phone_sids) > 400:
+                _phone_sids.popitem(last=False)
+
+
+def _phone_call(cid: str, sid: str | None) -> Call | None:
+    """The call a webhook is about. Twilio signs every request, and the call id in the address must also belong to
+    the same phone call, so one call's webhooks can never drive another."""
+    if not sid:
+        return None
+    with _calls_lock:
+        call = _calls.get(cid or "")
+        if not call or call.channel != "phone":
+            return None
+        if call.phone_sid is None:  # a call we placed, picked up before Twilio's reply to us gave its id
+            call.phone_sid = sid
+            _phone_sids[sid] = call.id
+        return call if call.phone_sid == sid else None
+
+
+def _phone_mark(call: Call, **kv) -> None:
+    with _calls_lock:
+        m = _phone_meta.get(call.id)
+        if m is not None:
+            for k, v in kv.items():
+                if v is not None and not m.get(k):
+                    m[k] = v
+
+
+def _phone_ended(call: Call, outcome: str | None = None) -> None:
+    _phone_mark(call, ended_at=time.time(), outcome=outcome)
+
+
+def _phone_gone() -> Response:
+    return _xml(phone.response(phone.say(phone.HINTS["gone"]["hi"]) + "<Hangup/>"))
+
+
+def _phone_step(call: Call, fn, *args, **kwargs) -> dict:
+    with _lock_for(call.id):
+        try:
+            return fn(*args, **kwargs)
+        except Exception:  # noqa: BLE001 - a bug on our side must not cut the caller off
+            log.exception("Phone call %s: turn failed in state %s; asking again", call.id, call.state)
+            return call.recover()
+
+
+def _forget_recording(url: str) -> None:
+    """Delete a recording from Twilio without keeping the caller waiting."""
+    if url and phone.twilio_url(url) and phone.can_dial():
+        threading.Thread(target=phone.delete_recording, args=(url,), daemon=True).start()
+
+
+async def _phone_twiml(call: Call, resp: dict, base: str) -> Response:
+    _remember_spoken(resp.get("agent"))
+    # (text to speak, its language, a Latin-script fallback for Twilio's Hindi voice if Sarvam fails)
+    lines = [(m.get("speak") or m.get("text") or "", m.get("lang") or call.lang, m.get("roman") or m.get("en") or "")
+             for m in resp.get("agent") or []]
+    if call.ended or resp.get("ended"):
+        _phone_ended(call)
+        return _xml(phone.response(await phone.speak_all(lines, base) + "<Hangup/>"))
+    key = phone.hint_for(call.state, call.pending)
+    keys_first = call.lang == "od" and key in phone.NUMBER_HINTS and call.failed_here() > 0
+    if key and (call.lang != "od" or key == "yes_no" or keys_first):
+        lines.append((phone.HINTS[key][call.lang], call.lang, phone.HINTS[key]["hi"]))
+    inner = await phone.speak_all(lines, base)
+    return _xml(phone.response(phone.listen(inner, f"/phone/turn?c={call.id}", call.lang, yes_no=key == "yes_no",
+                                            keys_first=keys_first)))
+
+
+@app.post("/phone/voice")
+async def phone_voice(request: Request, lang: str = ""):
+    """Someone called our number. With more than one language on offer, a menu first ("press 1 for Hindi ...").
+    A number set up for one language (Voice URL /phone/voice?lang=te) goes straight to the consent question."""
+    f = await _phone_request(request)
+    if not f.get("CallSid"):
+        raise HTTPException(400, "CallSid missing")
+    number = phone.e164(f.get("From", ""))
+    langs = phone.menu_languages()
+    call = Call(services(_origin_of(request)), kind="request", lang=langs[0] if langs else "hi", channel="phone",
+                caller_id=phone.pretty(number) if number else f"unknown-{secrets.token_hex(3)}")
+    _register_phone(call, f["CallSid"], "in")
+    base = _phone_base(request)
+    if lang and phone.lang_ok(lang):
+        call.lang = lang
+    elif len(langs) > 1:
+        menu = await phone.speak_all(phone.menu_lines(), base)
+        return _xml(phone.response(f'<Gather input="dtmf" numDigits="1" timeout="4" action="/phone/lang?c={call.id}" '
+                                   f'method="POST" actionOnEmptyResult="true">{menu}</Gather>'))
+    resp = await run_in_threadpool(_phone_step, call, call.start)
+    return await _phone_twiml(call, resp, base)
+
+
+@app.post("/phone/lang")
+async def phone_lang(request: Request, c: str = ""):
+    """The language menu's answer: its key (1 Hindi, 2 Odia ... as the menu said); no key or another key: the
+    first language."""
+    f = await _phone_request(request)
+    call = _phone_call(c, f.get("CallSid"))
+    if not call or call.ended:
+        return _phone_gone()
+    if call.transcript:  # asked twice: carry on where the call is
+        resp = await run_in_threadpool(_phone_step, call, call.recover)
+    else:
+        choice = phone.menu_choice(f.get("Digits") or "")
+        if choice:
+            call.lang = choice
+        resp = await run_in_threadpool(_phone_step, call, call.start)
+    return await _phone_twiml(call, resp, _phone_base(request))
+
+
+@app.post("/phone/out")
+async def phone_out(request: Request, c: str = ""):
+    """A call the app placed was picked up."""
+    f = await _phone_request(request)
+    call = _phone_call(c, f.get("CallSid"))
+    if not call or call.ended or (call.kind == "checkin" and not store.get_request(call.request_id or "")):
+        return _phone_gone()
+    _phone_mark(call, answered=time.time())
+    resp = await run_in_threadpool(_phone_step, call, call.recover if call.transcript else call.start)
+    return await _phone_twiml(call, resp, _phone_base(request))
+
+
+async def _phone_heard(url: str, lang: str) -> tuple[str | None, str | None, float | None, bool]:
+    """An Odia answer: the short recording on Twilio, transcribed by Sarvam, then deleted from Twilio.
+    Returns (text, Sarvam's language, its probability, whether it failed)."""
+    try:
+        audio = await run_in_threadpool(phone.fetch_recording, url, "wav", 6)
+        if len(audio) > MAX_STT:
+            raise ValueError("answer too long")
+        out = await speech.transcribe(audio, "answer.wav", "audio/wav", lang)
+        text = (out.get("transcript") or "").strip()
+        return text or None, out.get("language_code"), out.get("language_probability"), False
+    except Exception as e:  # noqa: BLE001 - counts as "not understood": the call asks again
+        log.warning("Phone speech-to-text failed: %s", e)
+        return None, None, None, True
+    finally:
+        _forget_recording(url)
+
+
+@app.post("/phone/turn")
+async def phone_turn(request: Request, c: str = "", rec: str = "", silent: str = ""):
+    """The caller answered (speech or keys), stayed silent, or (Odia) left a short recording."""
+    f = await _phone_request(request)
+    rec_url = (f.get("RecordingUrl") or "") if rec else ""
+    call = _phone_call(c, f.get("CallSid"))
+    if not call or call.ended:
+        _forget_recording(rec_url)
+        return _phone_gone()
+    base = _phone_base(request)
+    digits = (f.get("Digits") or "").strip()
+    if digits == "hangup":
+        _forget_recording(rec_url)
+        await run_in_threadpool(_phone_step, call, call.hangup)
+        _phone_ended(call, "hung up")
+        return _xml(phone.response("<Hangup/>"))
+    kw: dict = {}
+    text = None
+    default_state = rules.default_state_for(call.lang, store.get_settings())  # for a job card typed on the keypad
+    if rec:  # Odia: a short recording, or 1 / 2 pressed on a yes/no question to end it
+        key = digits.strip("#*")[:1]
+        if key and call.state in phone.YES_NO:
+            _forget_recording(rec_url)
+            text = phone.keypad_text(call.state, call.pending, key, default_state)
+            kw["shown"] = f"⌨ {key}"
+            if text is None:
+                kw["event"] = "unclear"
+        elif rec_url and f.get("RecordingDuration") != "0":
+            text, stt_lang, prob, failed = await _phone_heard(rec_url, call.lang)
+            if text:
+                kw.update(stt_lang=stt_lang, stt_prob=prob)
+            else:
+                kw["event"] = "unclear" if failed else "no_speech"
+        else:
+            _forget_recording(rec_url)
+            kw["event"] = "no_speech"
+    elif silent:  # the <Redirect> after a <Record> that heard nothing
+        kw["event"] = "no_speech"
+    elif digits:
+        text = phone.keypad_text(call.state, call.pending, digits, default_state)
+        kw["shown"] = f"⌨ {digits}"
+        if text is None:
+            kw["event"] = "unclear"
+    elif (f.get("SpeechResult") or "").strip():
+        text = f["SpeechResult"].strip()[:2000]
+        try:
+            kw["confidence"] = float(f.get("Confidence") or 0) or None
+        except ValueError:
+            pass
+    else:
+        kw["event"] = "no_speech"
+    had_consent = call.consent
+    resp = await run_in_threadpool(_phone_step, call, call.turn, text, **kw)
+    if resp.get("start_recording") and not had_consent and config.PHONE_RECORD and phone.can_dial() \
+            and call.phone_sid:
+        threading.Thread(target=phone.start_recording, daemon=True,
+                         args=(call.phone_sid, f"{base}/phone/recording?c={call.id}")).start()
+    return await _phone_twiml(call, resp, base)
+
+
+@app.post("/phone/status")
+async def phone_status(request: Request):
+    """Twilio's status callback: the call ended, or a call the app placed was not picked up. Closing our side
+    saves the transcript, as hanging up does on the web."""
+    f = await _phone_request(request)
+    status = f.get("CallStatus") or ""
+    if status in ("completed", "busy", "failed", "no-answer", "canceled"):
+        with _calls_lock:
+            call = _calls.get(_phone_sids.get(f.get("CallSid") or "", ""))
+        if call:
+            if not call.ended:
+                await run_in_threadpool(_phone_step, call, call.hangup)
+            _phone_ended(call, None if status == "completed" else status)
+    return Response(status_code=204)
+
+
+@app.post("/phone/recording")
+async def phone_recording(request: Request, c: str = ""):
+    """The whole call's recording is ready: keep it with the receipt (fingerprinted in the record book), then
+    delete Twilio's copy. A call that made no receipt (or whose data was deleted) keeps nothing."""
+    f = await _phone_request(request)
+    url = f.get("RecordingUrl") or ""
+    if not phone.twilio_url(url):
+        return Response(status_code=204)
+    if f.get("RecordingStatus") != "completed":
+        if f.get("RecordingStatus") in ("failed", "absent"):
+            _forget_recording(url)
+        return Response(status_code=204)
+    call = _phone_call(c, f.get("CallSid"))
+    rid = call.request_id if call else None
+    try:
+        if rid and store.get_request(rid):
+            data = await run_in_threadpool(phone.fetch_recording, url, "mp3", 3, 1.0)
+            if not data or len(data) > MAX_AUDIO:
+                raise ValueError(f"recording of {len(data)} bytes")
+            await run_in_threadpool(_save_audio, rid, data, "audio/mpeg")
+    except Exception as e:  # noqa: BLE001 - e.g. the receipt was deleted meanwhile
+        log.warning("Could not keep the phone recording for %s: %s", rid, e)
+    finally:
+        _forget_recording(url)
+    return Response(status_code=204)
+
+
+@app.get("/phone/audio/{name}")
+def phone_audio(name: str):
+    """Sarvam's voice for a line of an Odia call (or Hindi with PHONE_TTS=sarvam), fetched by Twilio's <Play>."""
+    data = phone.audio_for(name[:-4]) if phone.enabled() and name.endswith(".wav") else None
+    if data is None:
+        raise HTTPException(404, "not found")
+    return Response(data, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+
+def _need_dial() -> None:
+    if not (phone.can_dial() and config.TWILIO_NUMBER):
+        raise HTTPException(503, "The phone line is not set up for calling out "
+                                 "(TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_NUMBER).")
+
+
+def _dial_base(request: Request) -> str:
+    base = _phone_base(request)
+    if not base.startswith("https://"):
+        raise HTTPException(400, "Set the public https address in Settings first, so the phone line can reach "
+                                 "this app.")
+    return base
+
+
+def _dial_guard(to: str) -> None:
+    """Only signed-in helpers place calls, and still: at most DIALS_PER_HOUR an hour, and never the same number
+    twice within REDIAL_SECONDS (a double click, or two helpers at once)."""
+    t = time.time()
+    with _dials_lock:
+        _dials[:] = [(x, n) for x, n in _dials if t - x < 3600]
+        if len(_dials) >= DIALS_PER_HOUR:
+            raise HTTPException(429, "Too many calls in the last hour. Try again later.")
+        if any(n == to and t - x < REDIAL_SECONDS for x, n in _dials):
+            raise HTTPException(429, "This number was called a moment ago.")
+        _dials.append((t, to))
+
+
+def _place_call(call: Call, to: str, base: str) -> dict:
+    _register_phone(call, None, "out")
+    try:
+        sid = phone.dial(to, f"{base}/phone/out?c={call.id}", f"{base}/phone/status")
+    except Exception as e:  # noqa: BLE001
+        call.ended, call.state = True, "ENDED"
+        _phone_ended(call, "failed")
+        raise HTTPException(502, f"The call could not be placed: {e}")
+    _register_phone(call, sid, "out")
+    return {"call_id": call.id, "sid": sid, "to": phone.pretty(to)}
+
+
+class PhoneDial(BaseModel):
+    phone: str = Field(max_length=40)
+    lang: str = "hi"
+
+
+@app.post("/api/phone/call")
+def phone_callback(body: PhoneDial, request: Request):
+    """A worker asked to be called back (e.g. gave a missed call to the union): the app calls them. The call is
+    the same as calling in, and starts with the consent question."""
+    _need_dial()
+    to = phone.e164(body.phone)
+    if not to:
+        raise HTTPException(400, "phone: an Indian mobile number, like +91 98765 43210")
+    lang = P.norm_lang(body.lang)
+    if not phone.lang_ok(lang):
+        raise HTTPException(400, _phone_lang_error(lang))
+    base = _dial_base(request)
+    _dial_guard(to)
+    call = Call(services(_origin_of(request)), kind="request", lang=lang, channel="phone", caller_id=phone.pretty(to))
+    return _place_call(call, to, base)
+
+
+def _phone_lang_error(lang: str) -> str:
+    if lang == "od" and "od" in config.PHONE_LANGUAGES:
+        return "Odia calls need Sarvam (SARVAM_API_KEY): Twilio has no Odia voice."
+    return f"{P.NAMES_EN.get(lang, lang)} is not offered on the phone line (PHONE_LANGUAGES)."
+
+
+class PhoneCheckin(BaseModel):
+    which: str = "due"
+    jump: bool = False  # demo only (DEMO_TOOLS): acts as if today were the step's deadline, as on the web
+
+
+@app.post("/api/requests/{rid}/phone-call")
+def phone_checkin(rid: str, body: PhoneCheckin, request: Request):
+    """A helper starts a real check-in call to the worker's phone."""
+    _need_dial()
+    rec = store.get_request(rid)
+    if not rec:
+        raise HTTPException(404, "not found")
+    to = phone.e164(rec.get("phone") or "")
+    if rec.get("channel") != "phone" or not to:
+        # web-app receipts carry a sample caller ID, which may be someone else's real number: never dial it
+        raise HTTPException(400, "Only receipts made on the phone line have the worker's own number.")
+    which, as_of = _checkin_plan(rec, body.which, body.jump)
+    if not phone.lang_ok(P.norm_lang(rec.get("lang"))):
+        raise HTTPException(400, _phone_lang_error(P.norm_lang(rec.get("lang"))))
+    base = _dial_base(request)
+    _dial_guard(to)
+    call = Call(services(_origin_of(request), as_of), kind="checkin", lang=rec.get("lang", "hi"),
+                caller_id=rec["phone"], request_id=rid, which=which, channel="phone")
+    return {**_place_call(call, to, base), "which": which, "demo_date": as_of.isoformat() if as_of else None}
+
+
+@app.get("/api/phone/live")
+def phone_live():
+    """The dashboard's live panel: phone calls now and in the last few minutes, with what was said so far. A call
+    that saved nothing (no consent, hung up early, data deleted) shows no words."""
+    if not phone.enabled():
+        return {"on": False, "calls": []}
+    t = time.time()
+    with _calls_lock:
+        items = [(cid, dict(m), _calls.get(cid)) for cid, m in reversed(_phone_meta.items())]
+    out = []
+    for cid, m, call in items:
+        if call is None or (m["ended_at"] and t - m["ended_at"] > LIVE_SECONDS):
+            continue
+        ended = call.ended or bool(m["ended_at"])
+        hidden = ended and not call.request_id
+        words = [] if hidden else [{"who": x["who"], "text": x["text"], "en": x.get("en")}
+                                   for x in list(call.transcript)[-40:]]
+        out.append({
+            "id": cid, "direction": m["direction"], "kind": call.kind, "which": call.which, "lang": call.lang,
+            "phone": call.caller_id, "state": call.state, "ended": ended, "outcome": m["outcome"],
+            "answered": m["direction"] == "in" or bool(m["answered"]),
+            "started": datetime.fromtimestamp(m["started"], TZ).isoformat(timespec="seconds"),
+            "request_id": call.request_id, "saved": bool(call.request_id),
+            "fields": call.public_fields() if call.kind == "request" and not hidden else None,
+            "transcript": words,
+        })
+        if len(out) >= 6:
+            break
+    return {"on": True, "calls": out}
+
+
+# ---------------------------------------------------------------- public receipt check
+_checks: dict[str, list[float]] = {}
+_checks_lock = threading.Lock()
+CHECKS_PER_MINUTE = 60
+VERIFY_HEADERS = {
+    "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex",
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; form-action 'self'; "
+                               "base-uri 'none'; frame-ancestors 'none'",
+}
+
+
+def _too_many_checks(request: Request) -> bool:
+    ip = request.client.host if request.client else "?"
+    t = time.time()
+    with _checks_lock:
+        if len(_checks) > 10000:
+            _checks.clear()
+        recent = [x for x in _checks.get(ip, []) if x > t - 60]
+        busy = len(recent) >= CHECKS_PER_MINUTE
+        _checks[ip] = recent if busy else recent + [t]
+    return busy
+
+
+def _check(rid: str, code: str, line: str) -> dict:
+    rid = (rid or "").strip().upper()
+    if not RECEIPT_RE.fullmatch(rid):
+        return {"result": "no_match" if code else "ask", "receipt": "", "checks": [], "facts": None, "code": None}
+    n = int(line) if line.isdigit() and len(line) < 10 else None
+    return seal.check_receipt(rid, store.get_request(rid), store.chain_for(rid), seal.check_chain(store.chain_all()),
+                              code[:200], n, store.media_dir)
+
+
+def _check_page(request: Request, rid: str, code: str, line: str) -> HTMLResponse:
+    if _too_many_checks(request):
+        return HTMLResponse(verify_page.render({"result": "too_many", "receipt": ""}), status_code=429,
+                            headers=VERIFY_HEADERS)
+    res = _check(rid, code, line) if rid.strip() else {"result": "ask", "receipt": ""}
+    return HTMLResponse(verify_page.render(res), headers=VERIFY_HEADERS)
+
+
+@app.get("/v", response_class=HTMLResponse)
+def check_form(request: Request, r: str = "", h: str = "", n: str = ""):
+    return _check_page(request, r, h, n)
+
+
+@app.get("/v/{rid}", response_class=HTMLResponse)
+def check_receipt(request: Request, rid: str, h: str = "", n: str = ""):
+    return _check_page(request, rid, h, n)
+
+
+@app.get("/api/verify/{rid}")
+def check_receipt_json(request: Request, rid: str, h: str = "", n: str = ""):
+    if _too_many_checks(request):
+        raise HTTPException(429, "too many checks, try again in a minute")
+    res = _check(rid, h, n)
+    chain = res.pop("chain", None) or {}
+    res["book"] = {"lines": chain.get("entries"), "ok": chain.get("ok"), "broken_at": chain.get("broken_at")}
+    return res
+
+
+@app.post("/api/samples")
+def add_samples():
+    return {"added": load_samples()}
+
+
+@app.delete("/api/samples")
+def remove_samples():
+    return {"removed": store.delete_samples()}
+
+
+@app.get("/api/sms")
+def list_sms():
+    return store.list_sms()
+
+
+@app.get("/api/settings")
+def get_settings():
+    return store.get_settings()
+
+
+def _text(name: str, v, max_len: int) -> str:
+    if v is None:
+        return ""
+    if not isinstance(v, str) or len(v) > max_len:
+        raise HTTPException(400, f"{name}: must be text of at most {max_len} characters")
+    return v.strip()
+
+
+def _mm_dd(state: str, v) -> str:
+    try:
+        m, d = (int(x) for x in str(v).split("-"))
+        date(2024, m, d)  # a leap year, so 02-29 is allowed
+    except Exception:  # noqa: BLE001
+        raise HTTPException(400, f"{state}: '{v}' is not MM-DD")
+    return f"{m:02d}-{d:02d}"
+
+
+def clean_settings(body: dict) -> dict:
+    """Keep only known settings, with the right types, so a bad value can never break a live call."""
+    out: dict = {}
+    for k in ("caller_id", "helpline"):
+        if k in body:
+            out[k] = _text(k, body[k], 40)
+    if "default_state" in body:
+        if body["default_state"] not in STATES:
+            raise HTTPException(400, f"default_state: must be one of {', '.join(STATES)}")
+        out["default_state"] = body["default_state"]
+    if "public_url" in body:
+        v = _text("public_url", body["public_url"], 200).rstrip("/")
+        if v and not PUBLIC_URL_RE.fullmatch(v):
+            raise HTTPException(400, "public_url: must look like https://example.org")
+        out["public_url"] = v
+    for k in ("union", "block_office"):
+        if k in body:
+            v = body[k]
+            if not isinstance(v, dict):
+                raise HTTPException(400, f"{k}: must have a name and a phone")
+            out[k] = {"name": _text(f"{k} name", v.get("name"), 80), "phone": _text(f"{k} phone", v.get("phone"), 40)}
+    if "wage_rates" in body:
+        wr = body["wage_rates"]
+        if not isinstance(wr, dict):
+            raise HTTPException(400, "wage_rates: must give a daily rate for each state")
+        rates = {}
+        for state, v in wr.items():
+            if state not in STATES:
+                raise HTTPException(400, f"wage_rates: unknown state '{state}'")
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < v <= 5000:
+                raise HTTPException(400, f"wage_rates: {state} must be a daily rate in rupees")
+            rates[state] = int(v) if float(v).is_integer() else round(float(v), 2)
+        out["wage_rates"] = rates
+    if "holidays" in body:
+        hd = body["holidays"]
+        if not isinstance(hd, dict) or not all(isinstance(x, list) for x in hd.values()):
+            raise HTTPException(400, "holidays: must list days for each state")
+        days: dict[str, list] = {}
+        for state, items in hd.items():
+            if state not in STATES:
+                raise HTTPException(400, f"holidays: unknown state '{state}'")
+            if len(items) > 100:
+                raise HTTPException(400, f"holidays: at most 100 days for {state}")
+            rows = []
+            for d in items:
+                d = str(d).strip()
+                if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d):
+                    try:
+                        rows.append(date.fromisoformat(d).isoformat())
+                    except ValueError:
+                        raise HTTPException(400, f"{state}: '{d}' is not a date")
+                else:
+                    rows.append(_mm_dd(state, d))
+            days[state] = sorted(set(rows))
+        out["holidays"] = days
+    if "pause_windows" in body:
+        pw = body["pause_windows"]
+        if not isinstance(pw, dict) or not all(isinstance(w, list) for w in pw.values()):
+            raise HTTPException(400, "pause_windows: must list windows for each state")
+        clean: dict[str, list] = {}
+        for state, windows in pw.items():
+            if state not in STATES:
+                raise HTTPException(400, f"pause_windows: unknown state '{state}'")
+            rows = []
+            for w in windows:
+                if not isinstance(w, dict):
+                    raise HTTPException(400, f"{state}: each window needs from, to and label")
+                rows.append({"from": _mm_dd(state, w.get("from")), "to": _mm_dd(state, w.get("to")),
+                             "label": _text(f"{state} label", w.get("label"), 120)})
+            clean[state] = rows
+        out["pause_windows"] = clean
+    return out
+
+
+@app.put("/api/settings")
+def put_settings(body: dict):
+    return store.put_settings(clean_settings(body))
+
+
+@app.post("/api/settings/reset")
+def reset_settings():
+    return store.reset_settings()
+
+
+# ---------------------------------------------------------------- Sarvam speech proxy
+@app.post("/api/stt")
+async def stt(file: UploadFile = File(...), lang: str = Form("hi")):
+    if not speech.enabled():
+        return JSONResponse({"error": "sarvam_disabled"}, status_code=503)
+    data = await file.read()
+    if not data or len(data) > MAX_STT:
+        raise HTTPException(400, "audio missing or too large")
+    try:
+        return await speech.transcribe(data, file.filename or "speech.wav", file.content_type or "audio/wav", lang)
+    except speech.SpeechError as e:
+        log.warning("%s", e)
+        return JSONResponse({"error": "stt_failed", "detail": str(e)[:300]}, status_code=502)
+
+
+class TTSBody(BaseModel):
+    text: str = Field(max_length=2500)
+    lang: str = Field("hi", max_length=10)
+
+
+@app.post("/api/tts")
+async def tts(body: TTSBody):
+    if not speech.enabled():
+        return JSONResponse({"error": "sarvam_disabled"}, status_code=503)
+    key = (body.text, body.lang)
+    if key not in _spoken:
+        # Only the agent's own lines are voiced, so nobody can spend the Sarvam credits on other text.
+        return JSONResponse({"error": "not_an_agent_line"}, status_code=403)
+    if key in _tts_cache:
+        _tts_cache.move_to_end(key)
+        return Response(_tts_cache[key], media_type="audio/wav")
+    try:
+        audio = await speech.synthesize(body.text, body.lang)
+    except speech.SpeechError as e:
+        log.warning("%s", e)
+        return JSONResponse({"error": "tts_failed", "detail": str(e)[:300]}, status_code=502)
+    _tts_cache[key] = audio
+    while len(_tts_cache) > 300:
+        _tts_cache.popitem(last=False)
+    return Response(audio, media_type="audio/wav")
+
+
+# ---------------------------------------------------------------- web app
+if config.FRONTEND_DIR.exists():
+    app.mount("/", StaticFiles(directory=str(config.FRONTEND_DIR), html=True), name="web")
