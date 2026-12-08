@@ -38,7 +38,7 @@ def test_full_call_over_http():
         if r["state"] == "PAUSE_OFFER":
             r = t(transcript="हाँ")
         rid = r["receipt"]["id"]
-        assert rid == "KKR-0001" and r["receipt"]["urls"]["application_pdf"]
+        assert rid.startswith("KKR-") and r["receipt"]["urls"]["application_pdf"]
         pdf = c.get(r["receipt"]["urls"]["application_pdf"])
         assert pdf.status_code == 200 and pdf.content[:4] == b"%PDF"
         png = c.get(r["receipt"]["urls"]["application_png"])
@@ -48,11 +48,25 @@ def test_full_call_over_http():
         r = t(transcript="हाँ")
         assert r["ended"] and r["request"]["shared_with_union"]
 
-        # check-in on the due date with no work -> red + allowance PDF
+        # before the due date, "no work" just notes it: the law still gives time
         r = c.post("/api/calls", json={"kind": "checkin", "request_id": rid, "which": "due"}).json()
         r = c.post(f"/api/calls/{r['call_id']}/turn", json={"transcript": "नहीं"}).json()
-        assert r["request"]["color"] == "red" and r["allowance"]["url"]
+        assert r["ended"] and r["request"]["color"] == "amber" and not r.get("allowance")
+
+        # demo: the check-in acts as if today were the due date -> red, and ONE offer. Nothing is drafted yet.
+        r = c.post("/api/calls", json={"kind": "checkin", "request_id": rid, "which": "due", "jump": True}).json()
+        cid = r["call_id"]
+        r = c.post(f"/api/calls/{cid}/turn", json={"transcript": "नहीं"}).json()
+        assert r["request"]["color"] == "red" and r["state"] == "GRIEVANCE_OFFER" and not r.get("allowance")
+        assert not r["request"]["urls"]["allowance_pdf"] and not r.get("letter")
+        assert c.get(f"/api/requests/{rid}/files/allowance.pdf").status_code == 404
+        # the worker says yes -> the allowance application and the complaint letter, both drafts
+        r = c.post(f"/api/calls/{cid}/turn", json={"transcript": "हाँ"}).json()
+        assert r["ended"] and r["allowance"]["url"] and r["letter"]["grievance"]
         assert c.get(r["allowance"]["url"]).content[:4] == b"%PDF"
+        assert c.get(r["letter"]["grievance"]).content[:4] == b"%PDF"
+        assert r["request"]["case"]["grievance"]["via"] == "union"
+        assert [s["key"] for s in r["request"]["steps"]][:4] == ["asked", "due", "allowance", "grievance"]
 
         lst = c.get("/api/requests").json()
         assert any(v["village"] == "रामपुर" for v in lst["villages"])

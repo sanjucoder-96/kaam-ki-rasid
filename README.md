@@ -2,26 +2,26 @@
 
 # काम की रसीद · Kaam Ki Rasid
 
-Voice-first receipts for rural job-guarantee work — in Hindi, Bhojpuri, Magahi, Maithili and Odia.
+Voice-first receipts for rural job-guarantee work — in Hindi, Bhojpuri, Magahi, Maithili, Odia, Telugu and Kannada.
 
-Built for *India Runs on Voice* (Scaler × Wispr Flow) · Round 2 · Theme: Livelihoods and small business · Team Read My Lips
+Built for *India Runs on Voice* (Scaler × Wispr Flow) · Final round · Theme: Livelihoods and small business · Team Read My Lips
 
 *[▶ Demo video (3 min)](https://youtu.be/KbGw2zaIuYk)* · *[Pitch deck (PDF)](docs/Kaam-Ki-Rasid-pitch-deck.pdf)* · *[GitHub repository](https://github.com/sanjucoder-96/kaam-ki-rasid)* · *[Run it in one command](#quick-start)*
 
-[![India Runs on Voice](https://img.shields.io/badge/India_Runs_on_Voice-Round_2-FF5722)](https://hackos.scaler.com/wispr/)
-[![Tests](https://img.shields.io/badge/tests-95_passing-2EA44F)](#tests)
+[![India Runs on Voice](https://img.shields.io/badge/India_Runs_on_Voice-Final_round-FF5722)](https://hackos.scaler.com/wispr/)
+[![Tests](https://img.shields.io/badge/tests-303_passing-2EA44F)](#tests)
 [![Python](https://img.shields.io/badge/Python-3-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![JavaScript](https://img.shields.io/badge/JavaScript-no_build_step-F7DF1E?logo=javascript&logoColor=black)](https://developer.mozilla.org/en-US/docs/Web/JavaScript)
-[![Web Speech API](https://img.shields.io/badge/Web_Speech_API-hi--IN_%7C_or--IN-4285F4?logo=googlechrome&logoColor=white)](https://developer.mozilla.org/en-US/docs/Web/API/Web_Speech_API)
+[![Web Speech API](https://img.shields.io/badge/Web_Speech_API-hi--IN_%7C_or--IN_%7C_te--IN_%7C_kn--IN-4285F4?logo=googlechrome&logoColor=white)](https://developer.mozilla.org/en-US/docs/Web/API/Web_Speech_API)
 [![Sarvam AI](https://img.shields.io/badge/Sarvam_AI-saaras_v4_%7C_bulbul_v3-6C47FF)](https://www.sarvam.ai/)
 [![SQLite](https://img.shields.io/badge/SQLite-storage-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
 [![Docker](https://img.shields.io/badge/Docker-compose-2496ED?logo=docker&logoColor=white)](https://www.docker.com/)
 [![fpdf2](https://img.shields.io/badge/fpdf2-HarfBuzz_%2B_Noto-B22222)](https://py-pdf.github.io/fpdf2/)
-[![Voice](https://img.shields.io/badge/Voice-Hindi_%7C_Bhojpuri_%7C_Magahi_%7C_Maithili_%7C_Odia-E65100)](#when-things-go-wrong)
+[![Voice](https://img.shields.io/badge/Voice-Hindi_%7C_Bhojpuri_%7C_Magahi_%7C_Maithili_%7C_Odia_%7C_Telugu_%7C_Kannada-E65100)](#when-things-go-wrong)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](#license)
 
-Kaam Ki Rasid is a voice agent, rules engine and receipts dashboard that turns a spoken request for job-guarantee work into dated, recorded proof. Every recorded request gets a receipt number, an exact IST timestamp and a one-page application in the worker's own script. Every legal deadline is worked out in code and followed up with a call.
+Kaam Ki Rasid is a voice agent, rules engine and receipts dashboard that turns a spoken request for job-guarantee work into dated, recorded proof. Every recorded request gets a receipt number, an exact IST timestamp and a one-page application in the worker's own script, with a QR code anyone can scan to check it was never changed. Every legal deadline in the Act is worked out in code and followed up with a call, and the same dialogue can answer a real phone line, with the keypad as a fallback.
 
 </div>
 
@@ -32,7 +32,7 @@ Kaam Ki Rasid is a voice agent, rules engine and receipts dashboard that turns a
 >
 > - **Best test:** Add a Sarvam AI key (one line in `.env`; see [Sarvam AI Mode](#sarvam-ai-mode-recommended)). Speech-to-text then uses Sarvam's `saaras:v4`, which is built for Indian languages and handles dialects, code-mixing and noisy audio. Replies use Sarvam's `bulbul:v3` voices, and extraction uses `sarvam-105b` with the rules as a backstop.
 > - **No key?** Tap the sample replies or type in **Helper & demo controls**. Typed replies go through the same pipeline as speech, so every step can be checked without the browser's recogniser.
-> - **Short on time?** The demo video link will be added here once it is uploaded.
+> - **Short on time?** Watch the [3-minute demo video](https://youtu.be/KbGw2zaIuYk).
 
 ## Contents
 
@@ -56,7 +56,7 @@ Official numbers can't show this gap, because they only count the demand that wa
 
 ## The Solution
 
-Kaam Ki Rasid sits on the worker's side of the counter. The worker speaks, and the agent extracts names, job card, village, start date and days. It reads everything back, with dates spoken with the weekday and the job card read digit by digit. It checks the state's farm-season pause. Only then does it save the request: audio, transcript, fields, exact IST time and a receipt ID that is never reused. It makes a one-page application in the worker's own script with a blank box for the panchayat's dated stamp. It works out the legal due date in plain code, not in a model, and calls back to check. If work never came, it drafts the unemployment-allowance request and never promises money. This prototype simulates the phone call in a mobile web app. The screen is only for helpers and demos.
+Kaam Ki Rasid sits on the worker's side of the counter. The worker speaks, and the agent extracts names, job card, village, start date and days. It reads everything back, with dates spoken with the weekday and the job card read digit by digit. It checks the state's farm-season pause. Only then does it save the request: audio, transcript, fields, exact IST time and a receipt ID that is never reused. It makes a one-page application in the worker's own script with a blank box for the panchayat's dated stamp. It works out the legal due date in plain code, not in a model, and calls back to check. If work never came, it drafts the unemployment-allowance request and never promises money. In this prototype the call runs in a mobile web app, and the same dialogue is wired to a real phone line through Twilio (tested with simulated, signed calls; not yet on a live number). The screen is only for helpers and demos.
 
 ## How It Meets the Judging Criteria
 
@@ -66,24 +66,27 @@ Kaam Ki Rasid sits on the worker's side of the counter. The worker speaks, and t
 •  *Every safeguard is spoken.* Nothing is recorded before “haan”. Every field is read back, with dates given their weekday and the job card read digit by digit, and “nahi, pandrah din” changes only the days.
 •  *The voice is the proof.* Consent and the caller's own words are stored with the exact IST time, next to the receipt number.
 •  *Failures get a spoken next step.* Unclear audio re-asks only that field. Silence, off-topic answers and a spoken OTP each have their own reply.
+•  *The keypad when speech fails.* 1 for yes, 2 for no, and the days, start date and job card can be typed, on the call screen and on the phone line.
 
 ### India relevance
 
-•  *Built for job-card holders in rural Bihar, Jharkhand and Odisha.* Hindi, Bhojpuri, Magahi and Maithili go through the Hindi model with replies in simple Hindi. Odia works end to end, down to an Odia PDF.
-•  *Numbers and dates as people say them.* “chaudah”, “fourteen”, “चौदह”, “ଚଉଦ” and “14” are all 14. “agle Somvar” and “पहली दिसंबर” become exact dates.
-•  *The law's dates in plain code.* 1–125 days, the 15-day due date, each state's farm-season pause and the unemployment-allowance request.
-•  *Paper the panchayat can stamp.* A one-page application in Devanagari or Odia with a box for the dated stamp.
+•  *Built for job-card holders in rural Bihar, Jharkhand and Odisha, and now Andhra Pradesh, Telangana and Karnataka.* Hindi, Bhojpuri, Magahi and Maithili go through the Hindi model with replies in simple Hindi. Odia, Telugu and Kannada work end to end, down to the PDF, the letters and the check page.
+•  *A call keeps its language.* An answer in another script is understood but never switches the call. Only the worker asking (“Telugu lo matladandi”, “ಕನ್ನಡದಲ್ಲಿ ಮಾತಾಡಿ”) or the helper's language menu changes it.
+•  *Numbers and dates as people say them.* “chaudah”, “fourteen”, “चौदह”, “ଚଉଦ”, “పద్నాలుగు”, “ಹದಿನಾಲ್ಕು” and “14” are all 14. “agle Somvar” and “पहली दिसंबर” become exact dates.
+•  *The law's dates in plain code.* 1–125 days, the 15-day due date, each state's farm-season pause and the unemployment-allowance request, then every later clock in the Act (allowance payment, complaint, appeal, wages) on a timeline, with draft letters where the worker needs one.
+•  *Paper the panchayat can stamp.* A one-page application in Devanagari, Odia, Telugu or Kannada with a box for the dated stamp.
 
 ### Working product
 
 •  *One command, no keys.* docker compose up runs the whole app. Sarvam AI and any OpenAI-compatible LLM are optional, with automatic fallback.
-•  *95 automated tests* cover the extractor, every call path in this README (failure paths included), the PDF generator and the HTTP API.
+•  *303 automated tests* cover the extractor, every call path in this README (failure paths included), the PDF generator, the HTTP API, the helper sign-in, the server's safety checks, the record book, every deadline and letter, the phone line, and the language lock in all four languages.
 •  *Every outside service fails safely.* A failed Sarvam or LLM call never stops a call: the app carries on with the browser voice and the rules.
-•  *Privacy built in.* Consent first, OTP and PIN blanking, opt-in sharing and “मेरा डेटा हटाओ”.
+•  *Privacy built in.* Consent first, OTP and PIN blanking, opt-in sharing, “मेरा डेटा हटाओ” with a spoken confirmation, and an optional helper PIN for the dashboard.
+•  *Proof anyone can check.* Each PDF carries a QR code. The check page it opens turns red if the receipt was changed after it was made, and shows no names or numbers.
 
 ### Market, costs and go-to-market
 
-The pitch deck is currently in progress and will cover the market, the cost and availability risk of each dependency, and the go-to-market plan. The current project estimates are:
+The [pitch deck](docs/Kaam-Ki-Rasid-pitch-deck.pdf) covers the market, the cost and availability risk of each dependency, and the go-to-market plan. In short:
 
 •  *Market:* 15.99 crore registered households.
 •  *Cost:* about ₹10 per request, including the phone call, check-ins and SMS (our estimate).
@@ -97,7 +100,7 @@ The pitch deck is currently in progress and will cover the market, the cost and 
 | Main task done by speaking | ✅ The whole request, read-back, correction and check-in run by voice |
 | One working flow, easy to start, no required secret keys | ✅ docker compose up, zero-key mode by default |
 | Demo video, 3 minutes or less | ✅ [YouTube demo](https://youtu.be/KbGw2zaIuYk) · script in [docs/demo-script.md](docs/demo-script.md) |
-| Pitch deck as a text-readable PDF | 🟡 In progress |
+| Pitch deck as a text-readable PDF | ✅ [docs/Kaam-Ki-Rasid-pitch-deck.pdf](docs/Kaam-Ki-Rasid-pitch-deck.pdf) |
 | Public repository | ✅ This repo |
 
 ## Key Features
@@ -105,19 +108,24 @@ The pitch deck is currently in progress and will cover the market, the cost and 
 | Feature | What it does |
 |---|---|
 | 🗣️ *Voice-only by design* | Built for a basic phone. Every step works by voice, and the screen is only for helpers and demos |
-| 🌐 *Five languages, one dialogue* | Hindi, Bhojpuri, Magahi and Maithili go through the Hindi model with replies in simple Hindi. Odia switches every prompt and the PDF to Odia script |
-| 🔢 *Mixed-language numbers and dates* | “chaudah”, “fourteen”, “चौदह”, “ଚଉଦ” and “14” are all 14. “agle Somvar”, “kal” and “पहली दिसंबर” become exact dates, always read back with the weekday |
+| 🌐 *Seven languages, one dialogue* | Hindi, Bhojpuri, Magahi and Maithili go through the Hindi model with replies in simple Hindi. Odia, Telugu and Kannada have every prompt, PDF, letter and check page in their own script. A call keeps the language it started in: an answer in another script is understood but never switches it. Only the worker asking (“తెలుగులో మాట్లాడండి”, “Kannada please”, “हिंदी में बोलिए”) or the helper's language menu changes it |
+| 🔢 *Mixed-language numbers and dates* | “chaudah”, “fourteen”, “चौदह”, “ଚଉଦ”, “పద్నాలుగు”, “ಹದಿನಾಲ್ಕು” and “14” are all 14. “agle Somvar”, “kal” and “पहली दिसंबर” become exact dates, always read back with the weekday |
 | ✅ *Consent before capture* | Recording starts only after “haan”. “na” ends the call and saves nothing |
 | 🔁 *Read-back + one-field correction* | Every field is read back, the job card digit by digit. “nahi, pandrah din” changes only the days |
-| 🌾 *Farm-season pause check* | State comes from the job-card prefix (BH / JH / OR). If the start date falls inside a pause window, the agent offers the day after the pause ends |
+| 🌾 *Farm-season pause check* | State comes from the job-card prefix (BH / JH / OR / AP / TS / KN), or from the call's language when there is no job card. If the start date falls inside a pause window, the agent offers the day after the pause ends |
 | 🧾 *Never-reused receipts* | Audio, transcript, fields, exact IST time and a receipt ID like KKR-0001 that is never reused |
-| 📄 *Stamp-ready application* | One-page PDF in Devanagari or Odia with a blank box for the panchayat's dated stamp, a WhatsApp-style preview, and an upload for a photo of the stamped copy |
+| 📄 *Stamp-ready application* | One-page PDF in Devanagari, Odia, Telugu or Kannada with a blank box for the panchayat's dated stamp, a preview of the page, and an upload for a photo of the stamped copy |
 | ⏳ *Legal deadline in plain code* | Due date = the later of (request date + 15 days) and the start date, with a countdown. Computed in rules.py, never by a model |
-| 📞 *Check-in calls* | Simulated calls 5 days before and on the due date. On “haan” the days worked are logged (green) |
-| ⚖️ *Allowance draft, no promises* | No work by the due date → an unemployment-allowance request PDF plus union and block-office numbers. The agent says only what the worker may be entitled to |
+| 📞 *Check-in calls* | Calls 5 days before and on the due date, then at each later deadline (simulated in the browser, or real ones on the phone line). On “haan” the days worked are logged (green) |
+| ⚖️ *Allowance draft, only on a yes* | No work by the due date → the receipt turns red and the agent asks once: “Kya hum aapke liye bhatte ka aavedan aur shikayat ki chitthi bana dein?” Only “haan” drafts them. “Na”, “rehne do”, cancel, silence or hanging up drafts nothing, and the agent gives the union and block-office numbers. The agent says only what the worker may be entitled to |
+| ⏰ *Every clock in the Act* | After the due date the app keeps time on the rest of the law: the allowance is paid within 15 days of falling due (Sec. 11), a complaint is looked into within 7 working days and resolved within 15 or goes up a level by itself (Sch. I para 28), an appeal is filed within 45 days and decided within 30, and wages are paid within 15 days of the muster roll closing, with 0.05% a day compensation after day 16 (Sch. II para 6). The complaint and wage clocks each get a check-in call, and every date shows on the receipt's timeline. A complaint letter is drafted only if the worker says “haan” to it. “No” at the 15-day check drafts a letter to the district level, “no” at the wage check drafts a wage claim, and an appeal can be drafted from the dashboard. Every letter is marked DRAFT for the union to check, with the legal basis printed on it |
+| 🔏 *Receipts anyone can check* | Every receipt, recording, check-in answer and complaint date is a line in a hash-chained record book. The PDF carries a QR code and a short fingerprint. Scanning it opens a public check page that says green (unchanged) or red (changed after it was made), and shows no names or numbers. **Simulate tampering** on the dashboard shows the red case |
+| ☎️ *A real phone line (optional)* | With Twilio settings, the same dialogue answers a real phone number: Hindi, Telugu and Kannada through Twilio's speech recognition or the keypad, Odia through Sarvam, with a “press 1 for Hindi …” menu when the line takes more than one language. The call is recorded only after consent, kept with the receipt, fingerprinted and deleted from Twilio. Helpers can call a worker back and place real check-in calls, and a live panel shows each call as it happens. Every webhook's Twilio signature is checked |
+| ⌨️ *Keypad fallback* | On the phone line and on the call screen: 1 for yes, 2 for no, and the days, the start date (1 4 1 2 # is 14 December) and the job card (a * between groups) can be typed. Names and the village still need speech |
 | 🧭 *Graceful failure* | Unclear audio re-asks only that field. After two failed tries the request is saved as incomplete and a union volunteer's callback is offered |
 | 🔒 *OTP / PIN / bank redaction* | Never asked for. If spoken, the caller is warned and the digits are blanked in the stored transcript |
-| 🗑️ *“मेरा डेटा हटाओ”* | Deletes every request, recording, file and SMS for that phone number, then ends the call |
+| 🗑️ *“मेरा डेटा हटाओ”* | Asks “are you sure?” first, because a delete can't be undone. On “haan” it deletes every request, recording, file and SMS for that phone number, then ends the call. On “na”, or if the answer is unclear twice, nothing is deleted |
+| 🔐 *Helper PIN* | Set `HELPER_PIN` and the dashboard, call screen, files and settings ask for it first. Leave it empty and the app stays open, as before |
 | 🗺️ *Village-level dashboard* | Receipts in green / amber / red / grey, a per-village summary showing which villages' requests are being ignored, and the SMS outbox |
 | 🔑 *Zero-key mode* | No API keys needed: Chrome speech + rule-based extractor. Sarvam AI (recommended) and any OpenAI-compatible LLM are optional, with automatic fallback |
 
@@ -126,16 +134,19 @@ The pitch deck is currently in progress and will cover the market, the cost and 
 ```mermaid
 flowchart LR
     Worker["Worker<br/>(basic phone)"] -->|speech| Voice["voice.js<br/>mic · endpointing · recording"]
-    Voice -->|audio| STT["Speech-to-text<br/>Chrome hi-IN · or-IN<br/>or Sarvam saaras:v4"]
+    Voice -->|audio| STT["Speech-to-text<br/>Chrome hi · or · te · kn<br/>or Sarvam saaras:v4"]
     STT -->|transcript| Dialogue["dialogue.py<br/>call state machine"]
     Dialogue <--> NLU["Extractor<br/>nlu/ rules + optional LLM"]
     Dialogue <--> Rules["rules.py<br/>validation · due date · pauses"]
-    Dialogue --> PDF["pdfgen.py<br/>Devanagari / Odia PDFs"]
+    Dialogue --> PDF["pdfgen.py · letters.py<br/>PDFs in four scripts"]
     Dialogue --> Store[("SQLite + media<br/>kkr-data volume")]
     PDF --> Store
     Store --> Dashboard["Receipts dashboard<br/>villages · check-ins"]
     Dialogue -->|reply text| TTS["Text-to-speech<br/>browser voice<br/>or Sarvam bulbul:v3"]
     TTS -->|spoken reply| Worker
+    Phone["Phone line (optional)<br/>Twilio webhooks · phone.py<br/>speech + keypad"] <-->|same turns| Dialogue
+    Store --> Book["Record book<br/>seal.py hash chain"]
+    Book --> Check["Public check page<br/>/v/KKR-… via QR"]
 
 ```
 
@@ -183,11 +194,13 @@ sequenceDiagram
 |---|---|
 | Frontend | Plain HTML/CSS/JS mobile web app with no build step. 1.5 s endpointing, 8 s no-speech timeout, call recording |
 | Backend | Python + FastAPI. Call state machine, routes, file serving, Sarvam proxy |
-| Speech-to-text | Web Speech API hi-IN / or-IN (Chrome → Google's speech service) · with a key: *Sarvam AI* saaras:v4, built for 22 Indian languages plus English; the app uses its Hindi and Odia detection today |
-| Text-to-speech | Browser speechSynthesis Hindi voice · with a key: *Sarvam AI* bulbul:v3 Hindi and Odia voices |
+| Speech-to-text | Web Speech API hi-IN / or-IN / te-IN / kn-IN, always the call's language (Chrome → Google's speech service) · with a key: *Sarvam AI* saaras:v4, built for 22 Indian languages plus English; the app asks it for the call's language (hi-IN, od-IN, te-IN, kn-IN) |
+| Text-to-speech | Browser speechSynthesis voice for the call's language (Chrome on a laptop usually has none for Telugu or Kannada; Microsoft Edge does) · with a key: *Sarvam AI* bulbul:v3 Hindi, Odia, Telugu and Kannada voices |
 | Field extraction | Rule-based extractor (backend/app/nlu/) · with a key: *Sarvam-105B* or any OpenAI-compatible model, with rules filling the gaps |
 | Validation | Plain code (rules.py): job card = two letters + digit groups · start date within the next 60 days · 1–125 days · at least one name |
-| Documents | fpdf2 + HarfBuzz shaping + bundled Noto fonts (Devanagari, Odia) · PDF thumbnails with pypdfium2 |
+| Documents | fpdf2 + HarfBuzz shaping + bundled Noto fonts (Devanagari, Odia, Telugu, Kannada) · PDF thumbnails with pypdfium2 · QR codes with segno |
+| Proof | SHA-256 hash chain over every receipt, recording, check-in and complaint date (seal.py), checked by a public page that shows no personal data |
+| Phone line (optional) | Twilio Programmable Voice webhooks: `<Gather>` speech and keypad in Hindi, Telugu and Kannada, Sarvam for Odia, REST API for recordings and calls out. Signatures checked like Twilio's own SDK |
 | Storage | SQLite + files in the kkr-data Docker volume |
 | Deployment | Docker Compose locally · any Docker host with HTTPS |
 
@@ -200,25 +213,37 @@ kaam-ki-rasid/
 ├── docker-compose.yml       One command: docker compose up
 ├── Dockerfile
 ├── .env.example             Optional keys and settings
+├── CHANGES.md               What changed for the final round
 ├── backend/
 │   ├── requirements.txt
+│   ├── constraints.txt      Exact version of every package, so a rebuild gets the tested set
+│   ├── tests/               Extractor, every call path, PDFs, HTTP API, sign-in, server safety, record book, clocks, phone line
+│   ├── tools/phone_sim.py   Rehearse the phone line without a phone: plays Twilio's part
 │   └── app/
-│       ├── main.py          FastAPI routes, file serving, Sarvam proxy
+│       ├── main.py          FastAPI routes, helper sign-in, file serving, Sarvam proxy
 │       ├── dialogue.py      Call state machine: consent → request → read-back → pause → proof → deadline; check-ins
 │       ├── prompts.py       Every agent line in Devanagari, Hinglish, English and Odia
-│       ├── rules.py         Validation, due date, farm-season pause windows (plain code)
+│       ├── lang/            Telugu (te.py) and Kannada (kn.py): every line, PDF, letter and check-page word, one file each
+│       ├── rules.py         Validation, due date, pause windows and every later deadline in the Act (plain code)
 │       ├── nlu/             Rule-based extractor: normalise, numbers, dates, job card, names, village, transliteration
 │       ├── llm.py           Optional LLM extraction (Sarvam-105B / OpenAI-compatible)
 │       ├── speech.py        Optional Sarvam STT / TTS
-│       ├── pdfgen.py        Application + allowance PDFs (Devanagari / Odia) and thumbnails
+│       ├── pdfgen.py        Application + allowance PDFs (Devanagari, Odia, Telugu, Kannada) and thumbnails
+│       ├── letters.py       Complaint, escalation, appeal and wage-claim letters (drafts, with the legal basis)
+│       ├── seal.py          The record book: a hash chain, fingerprints and QR codes
+│       ├── verify_page.py   The public check page a receipt's QR code opens
+│       ├── phone.py         The phone line: Twilio signatures, speech + keypad, Odia via Sarvam, recordings
 │       └── store.py         SQLite + media files
-├── frontend/                Plain HTML/CSS/JS mobile web app (no build step)
+├── frontend/                Plain HTML/CSS/JS web app, no build step: a phone layout and a stage view for laptops and projectors
 │   └── js/
 │       ├── voice.js         Speech in/out, 1.5 s endpointing, 8 s no-speech, call recording
+│       ├── i18n.js          On-screen words in Hindi, Odia, Telugu and Kannada
 │       └── app.js           Call screen, read-back, receipt, dashboard, settings
 └── docs/
     ├── demo-script.md       3-minute video script
-    └── Kaam-Ki-Rasid-Pitch-Deck.pdf
+    ├── final-round-playbook.md  Live demo on 13 Dec: what to say, rehearsal checklist, backup plan
+    ├── native-review-te-kn.md   Every Telugu and Kannada line with its English, for a native speaker to check
+    └── Kaam-Ki-Rasid-pitch-deck.pdf
 
 ```
 
@@ -241,17 +266,21 @@ cp .env.example .env                     # Windows: copy .env.example .env
                                          # then set SARVAM_API_KEY in .env
 docker compose up
 
+# 5. Opening it to other devices (BIND_ADDRESS=0.0.0.0) or a public URL? Set a helper PIN first
+HELPER_PIN=482913 docker compose up      # or put HELPER_PIN=... in .env
+                                         # Windows PowerShell: $env:HELPER_PIN="482913"; docker compose up
+
 ```
 
 
-•  *Zero-key mode* uses Chrome's built-in Hindi speech recognition and voice, plus a rule-based extractor written for Hindi, Hinglish, Bhojpuri-style phrasing and Odia. Recognition quality in this mode is the browser's, not the app's (see the note at the top).
+•  *Zero-key mode* uses the browser's built-in speech recognition and voice in the call's language, plus a rule-based extractor written for Hindi, Hinglish, Bhojpuri-style phrasing, Odia, Telugu and Kannada. Chrome on a laptop usually has no Telugu or Kannada voice: the app then shows the line on screen instead of reading it in another language's voice. Open the app in Microsoft Edge for those voices, or add a Sarvam key. Recognition quality in this mode is the browser's, not the app's (see the note at the top).
 •  *Needs internet.* Chrome's speech recognition runs on Google's servers.
-•  *Use localhost.* Browsers only allow the microphone on https:// or http://localhost. To try it on a phone, deploy it behind HTTPS (see [Deployment](#deployment)).
+•  *Use localhost.* Browsers only allow the microphone on https:// or http://localhost. To try it on a phone, deploy it behind HTTPS (see [Deployment](#deployment)). The app only answers on this computer unless you set `BIND_ADDRESS=0.0.0.0`.
 •  *No microphone?* Type or tap every reply in the *Helper & demo controls* panel. Typed replies go through the same pipeline as speech.
 
 ## Sarvam AI Mode (recommended)
 
-Zero-key mode is enough to see every step. Sarvam mode is closer to how this would run in the field. Sarvam's saaras:v4 speech-to-text is built for 22 Indian languages plus English, detects the language automatically, and handles code-mixing, dialects and noisy audio. With a key, the app also uses Sarvam's bulbul:v3 Hindi and Odia voices, and sarvam-105b for extraction with the rules as a backstop.
+Zero-key mode is enough to see every step. Sarvam mode is closer to how this would run in the field. Sarvam's saaras:v4 speech-to-text is built for 22 Indian languages plus English and handles code-mixing, dialects and noisy audio. The app asks it for the call's language, so a Hindi call is never transcribed as Odia. With a key, the app also uses Sarvam's bulbul:v3 voices in Hindi, Odia, Telugu and Kannada, and sarvam-105b for extraction with the rules as a backstop.
 
 ### Set-up
 
@@ -264,17 +293,17 @@ Zero-key mode is enough to see every step. Sarvam mode is closer to how this wou
 
 ## Tests
 
-95 tests cover the extractor, every call path in this README, the PDF generator and the HTTP API.
+303 tests cover the extractor, every call path in this README, the PDF generator, the HTTP API, the helper sign-in, the server's safety checks, the record book and check page, every deadline and letter, the phone line (driven by webhooks signed the way Twilio signs them, checked against Twilio's own SDK), and the four languages: the language lock, whole Telugu and Kannada calls, their papers and check page, and the phone line's language menu. They pass on Python 3.12 (the Docker image) and 3.13.
 
 ```bash
 cd backend
 python -m venv .venv && . .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -r requirements.txt pytest
+pip install -r requirements.txt -c constraints.txt pytest
 
-# Extractor: numbers, dates, job cards, names, villages, yes/no in Hindi · Bhojpuri · Odia
+# Extractor: numbers, dates, job cards, names, villages, yes/no in Hindi · Bhojpuri · Odia · Telugu · Kannada
 # Dialogue: every call path in this README, failure paths included
-# PDF generator + HTTP API
-pytest -q                                      # 95 tests
+# PDF generator + HTTP API + sign-in + server safety
+pytest -q                                      # 303 tests
 
 ```
 
@@ -298,6 +327,7 @@ All optional. Put them in a `.env` file next to `docker-compose.yml` (see `.env.
 | Variable | Default | What it does |
 |---|---|---|
 | `PORT` | `8080` | Host port |
+| `BIND_ADDRESS` | `127.0.0.1` | Who can open the app: only this computer by default, so nobody else on a shared Wi-Fi can. `0.0.0.0` lets every device on the network in (set `HELPER_PIN` too) |
 | `SARVAM_API_KEY` | — | Turns on Sarvam STT and TTS, and Sarvam-105B extraction unless `LLM_API_KEY` is set |
 | `SARVAM_STT_MODEL` | `saaras:v4` | Sarvam speech-to-text model |
 | `SARVAM_TTS_MODEL` | `bulbul:v3` | Sarvam text-to-speech model |
@@ -307,52 +337,66 @@ All optional. Put them in a `.env` file next to `docker-compose.yml` (see `.env.
 | `LLM_API_KEY` | — | Key for an OpenAI-compatible API |
 | `LLM_BASE_URL` | `https://api.openai.com/v1` | Base URL of that API |
 | `LLM_MODEL` | — | Model name (required with `LLM_API_KEY`) |
+| `HELPER_PIN` | — | If set, helpers must enter this PIN before the app shows receipts, starts calls or changes settings. A sign-in lasts 12 hours and survives a restart; changing the PIN signs everyone out. Five wrong PINs from one address lock sign-in there for five minutes |
 | `SEED_SAMPLE_DATA` | `true` | Adds three labelled SAMPLE receipts (green / amber / red) on first start |
 | `DEMO_TODAY` | — | Freezes “today” (`YYYY-MM-DD`) for a demo recording |
 | `TIMEZONE` | `Asia/Kolkata` | Time zone for receipts |
 | `SARVAM_BASE_URL` | `https://api.sarvam.ai` | Sarvam API address (advanced) |
 | `SARVAM_STT_MODE` | `transcribe` | Sarvam speech-to-text mode (advanced) |
-| `SARVAM_STT_AUTODETECT` | `true` | Let Sarvam detect Hindi or Odia speech (advanced) |
 | `LLM_TIMEOUT_SECONDS` | `8` | Seconds to wait for the LLM before the rules take over (advanced) |
+| `PUBLIC_URL` | — | The https address phones use to reach the app (a tunnel or host). Receipt QR codes open `<PUBLIC_URL>/v/<receipt>`, and the phone line needs it. Can also be set in Settings |
+| `DEMO_TOOLS` | `true` | Demo buttons: **Simulate tampering**, and check-in calls that act as if today were the step's deadline (their answers are marked as demo dates; the record book keeps the real time). Set `false` for real use |
+| `TWILIO_AUTH_TOKEN` | — | Turns the phone line on. Every webhook must carry Twilio's signature made with this token |
+| `TWILIO_ACCOUNT_SID` | — | Needed to record calls, call workers back and place check-in calls (Twilio's REST API), and for Odia calls |
+| `TWILIO_NUMBER` | — | Your Twilio number in +E.164 form, used as the caller ID when the app calls out |
+| `PHONE_VOICE` | `Google.hi-IN-Neural2-A` | Twilio's Hindi voice on the phone line |
+| `PHONE_VOICE_TE` · `PHONE_VOICE_KN` | `Google.te-IN-Standard-A` · `Google.kn-IN-Standard-A` | Twilio's Telugu and Kannada voices |
+| `PHONE_LANGUAGES` | `hi,od,te,kn` | The phone line's language menu, in key order (1 = the first). Odia appears only with a Sarvam key and `TWILIO_ACCOUNT_SID`. A number set up for one language can skip the menu: Voice URL `/phone/voice?lang=te` |
+| `PHONE_TTS` | `twilio` | `twilio` or `sarvam`: which voice speaks Hindi, Telugu and Kannada on the phone. Odia always uses Sarvam's |
+| `PHONE_RECORD` | `true` | Record the rest of a phone call after the caller says “haan” to consent |
 | `DATA_DIR` | `/data` | Where receipts and recordings are stored. Set in the Docker image; change only when running without Docker |
 | `FRONTEND_DIR` | `/app/frontend` | Where the web app's files are. Set in the Docker image; change only when running without Docker |
 
 ## The Call, Step by Step
 
-Agent lines are spoken in Devanagari, with Hinglish/English subtitles on screen.
+Agent lines are spoken in the call's language (Hindi below; Odia, Telugu and Kannada have the same lines), with Hinglish/English subtitles on screen.
 
 | # | Step | What the agent says | What the code does |
 |---|---|---|---|
 | 1 | **Consent** | “Namaste, main Kaam Ki Rasid hoon. Yeh baat aapki kaam ki maang ke saboot ke liye record hogi. Shuru karein?” | “na” ends the call and saves nothing. The call recording starts only after “haan”. |
 | 2 | **Request** | “Apna naam, job card number, kin logon ko, kis tareekh se aur kitne din kaam chahiye, bataiye.” | Shows the live transcript and extracts names (with relations such as पत्नी), job card, village, start date and days. The phone number comes from caller ID. Missing fields are asked one at a time, e.g. “Aapka gaon kaunsa hai?” |
 | 3 | **Read-back** | “Maine suna: Ramesh aur Sunita, gaon Rampur, 1 December, Mangalvar, se 14 din.” The job card is read one group at a time, digit by digit, then “Sahi hai?” | Each field is shown with an icon, and the job card is drawn as form boxes. On “na” the agent asks “Kya galat hai?” and re-asks only that field. “nahi, pandrah din” changes only the days and reads them back. |
-| 4 | **Farm-season check** | “… ko kheti ke mausam ki rok hai. Yeh rok … ko khatam hogi. Kya … se maang darj kar doon?” | If the start date falls in the state's pause window (state comes from the job-card prefix: `BH` / `JH` / `OR`), the agent offers the day after the pause ends. |
-| 5 | **Proof** | “Maang record ho gayi, rasid number KKR-0001. Yeh aavedan panchayat mein dein aur tareekh wali mohar lagwayein.” then “Copy mazdoor union ko bhejein?” | Saves the audio, transcript, fields, exact IST time and a receipt ID that is never reused. Makes a one-page PDF in Devanagari or Odia with a blank stamp box, shows a WhatsApp-style preview (with Share/Download) and an upload button for a photo of the stamped copy. The copy goes to the union only on “haan”. |
+| 4 | **Farm-season check** | “… ko kheti ke mausam ki rok hai. Yeh rok … ko khatam hogi. Kya … se maang darj kar doon?” | If the start date falls in the state's pause window (state comes from the job-card prefix: `BH` / `JH` / `OR` / `AP` / `TS` / `KN`), the agent offers the day after the pause ends. |
+| 5 | **Proof** | “Maang record ho gayi, rasid number KKR-0001. Yeh aavedan panchayat mein dein aur tareekh wali mohar lagwayein.” then “Copy mazdoor union ko bhejein?” | Saves the audio, transcript, fields, exact IST time and a receipt ID that is never reused. Makes a one-page PDF in the call's script with a blank stamp box, shows a preview of the page (with Share/Download) and an upload button for a photo of the stamped copy. The copy goes to the union only on “haan”. |
 | 6 | **Deadline** | “8 December tak kaam milna chahiye. Hum yaad dilayenge.” | Due date = the later of (request date + 15 days) and the start date. A countdown is shown. |
-| 7 | **Check-ins** | “Kaam mila?” | Dashboard buttons simulate the call 5 days before the due date and on it. On “haan” it asks and logs the days worked (green). On “na” on the due date it says “Aapko berozgari bhatta mil sakta hai”, drafts an allowance-request PDF and gives the union and block-office numbers. It never promises money (red). |
+| 7 | **Check-ins** | “Kaam mila?” | Dashboard buttons start the call 5 days before the due date and on it. On “haan” it asks and logs the days worked (green). On “na” on the due date it says “Aapko berozgari bhatta mil sakta hai” (red) and asks once: “Kya hum aapke liye bhatte ka aavedan aur shikayat ki chitthi bana dein?” Only “haan” drafts the allowance request and the complaint letter. “Na”, “rehne do”, cancel, silence, two unclear answers or hanging up draft nothing, and the agent gives the union and block-office numbers. It never promises money. |
+| 8 | **The rest of the law** | “Shikayat ki chitthi taiyaar hai aur union ko bhej di gayi. … Hum … ko phir call karenge.” | On that “haan”, the complaint letter is drafted with the allowance request and sent to the union, and the agent names the next clocks (looked into within 7 working days, resolved within 15). If a complaint is already under way, only the allowance request is offered. Later check-ins follow each clock; a “nahi” at the 15-day check drafts a letter to the District Programme Coordinator. Wage check-ins follow the 15-day wage clock. “ab call mat karo” stops every check-in call for that receipt. |
 
 ## When Things Go Wrong
 
 | Situation | Behaviour |
 |---|---|
 | **Noise / too quiet / unclear transcript** | “Aawaz saaf nahi aayi, thoda paas aakar dobara boliye” and that field alone is asked again. After two failed tries the request is saved as **incomplete** and a union volunteer's callback is offered. |
-| **Job card not understood twice** | Offers a photo of the job card before giving up. The photo is attached to the application, marked “to be checked”. |
+| **Job card not understood twice** | Offers a photo of the job card before giving up. The photo is attached to the application, marked “to be checked”. On the phone line, which has no camera, the digits can be typed instead. |
 | **Accents and dialects** | Bhojpuri, Magahi and Maithili go through the Hindi model, and the reply is in simple Hindi. The extractor knows forms like “हमार नाम … ह”, “हम … बानी” and “काम चाहीं”. The read-back catches errors. |
-| **Odia** | When the transcript is in Odia script, every prompt switches to Odia and the PDF is printed in Odia script. Sarvam mode auto-detects Odia speech. In browser mode, tap the language chip, which also switches recognition to `or-IN` (or falls back to Hindi if Chrome lacks it). |
-| **Mixed languages and numbers** | “chaudah”, “fourteen”, “चौदह”, “ଚଉଦ” and “14” are all 14. “ek tareekh”, “1st December”, “पहली दिसंबर”, “agle Somvar”, “kal” and “ଡିସେମ୍ବର 1 ରୁ” become exact dates. When the month is unclear the next matching date is chosen, and it is always read back with the weekday. |
+| **Language** | A call stays in the language picked before it started (Hindi, Odia, Telugu or Kannada). Answers in any of the four scripts are understood, but the agent never switches by itself: not on an Odia word in a Hindi call, and not on the speech recogniser's guess (before 1.4.0 that guess could turn a Hindi call into Odia). The worker can ask (“Telugu lo matladandi”, “ಕನ್ನಡದಲ್ಲಿ ಮಾತಾಡಿ”, “ଓଡ଼ିଆରେ କୁହନ୍ତୁ”, “हिंदी में बोलिए”), or the helper can use the language menu on the call bar. Recognition always uses the call's language; if Chrome can't recognise Odia it listens with the Hindi model and says so. With no voice for the language in the browser, the line stays on screen and a notice says to use Edge or a Sarvam key. |
+| **No, cancel or silence at an offer** | “Na”, “rehne do”, “cancel”, “ବାଦ୍ ଦିଅ”, “వద్దు”, “ಬೇಡ”, silence or hanging up at the due-date offer drafts nothing. The “no work” answer itself is kept and the receipt is red. |
+| **Mixed languages and numbers** | “chaudah”, “fourteen”, “चौदह”, “ଚଉଦ”, “పద్నాలుగు”, “ಹದಿನಾಲ್ಕು” and “14” are all 14. “ek tareekh”, “1st December”, “पहली दिसंबर”, “agle Somvar”, “kal”, “ଡିସେମ୍ବର 1 ରୁ”, “వచ్చే సోమవారం నుండి” and “ಡಿಸೆಂಬರ್ 14ರಿಂದ” become exact dates. When the month is unclear the next matching date is chosen, and it is always read back with the weekday. |
 | **Misheard input** | Nothing is guessed. Only what was said is filled in, and a correction changes only that field. |
-| **Silence** | After 8 s with no speech the question is repeated once. After a second silence the call ends, a “call us back” SMS is sent (simulated; see the SMS outbox) and nothing is saved. |
+| **Silence** | After 8 s with no speech the question is repeated once. After a second silence the call ends, a “call us back” SMS is sent (simulated; see the SMS outbox) and nothing is saved. The phone line sends no SMS, so there the agent only asks the caller to call again. |
 | **Off-topic or unsupported language** | Explains what the service does and gives the union's number. |
 | **OTP / PIN / bank details** | Never asked for. If the caller says them, the agent warns them and the digits are blanked out in the stored transcript. |
-| **“मेरा डेटा हटाओ”** | Deletes every request, recording, file and SMS for that phone number and ends the call. |
+| **“मेरा डेटा हटाओ”** | Asks “Kya aap sach mein … hatana chahte hain?” first. On “haan” it deletes every request, recording, file and SMS for that phone number and ends the call. On “na”, or two unclear answers, nothing is deleted and the call carries on. |
+| **A bug or a failed PDF mid-call** | The caller hears “Maaf kijiye, samajh nahi aaya” and the last question again, instead of the call dropping. If the PDF can't be made, the receipt is still saved. |
+| **The app restarts mid-call** | The call screen says the call was cut off and whether a receipt was already saved. Saved receipts and helper sign-ins are kept. |
 
 ## Screens
 
 | Screen | What's on it |
 |---|---|
-| 📱 **Call** | Phone-style call bar, the agent's line with subtitles, the caller's live transcript, a big tap-to-talk mic (stops after 1.5 s of silence), the read-back panel and the receipt |
-| 🧾 **Receipts** | Per-village summary (which villages' requests are being ignored). Each receipt is green (work given), amber (waiting), red (overdue) or grey (incomplete). Also check-in call buttons, PDFs, recordings and the SMS outbox |
-| ⚙️ **Settings** | Each state's farm-season pause dates (labelled sample dates), union and block-office contacts, sample caller ID, auto-listen, subtitles and voice speed |
+| 📱 **Call** | On a laptop or projector (1024 px and wider), a stage view: a keypad phone on the left mirrors the call (its screen, mic, hang-up and keys all work), the call's five steps run across the top, the agent's line with subtitles and the caller's words sit in the middle, and what was heard fills tiles on the right until the dated receipt with its QR code takes their place. On a phone, one column: a big tap-to-talk mic (stops after 1.5 s of silence), a keypad behind the ⌨ chip, the read-back panel and the receipt. On both, the language picker (हिंदी · ଓଡ଼ିଆ · తెలుగు · ಕನ್ನಡ) sets the call's language before it starts, the language chip on the call bar changes it mid-call, and the screen's labels follow the call's language |
+| 🧾 **Receipts** | Per-village summary (which villages' requests are being ignored). Each receipt is green (work given), amber (waiting), red (overdue) or grey (incomplete), with its timeline of deadlines, check-in buttons, letters, PDFs, recordings and a link to its check page. Also the record book line, the phone line panel (live calls, call a worker back) and the SMS outbox |
+| ⚙️ **Settings** | For each of the six states, its farm-season pause dates (labelled sample dates), wage rate and holidays (for the working-day clock), union and block-office contacts, the public address for QR codes, sample caller ID, auto-listen, subtitles and voice speed |
 
 ## The Rules in the Code
 
@@ -361,6 +405,10 @@ Agent lines are spoken in Devanagari, with Hinglish/English subtitles on screen.
 | Work per household per year | up to **125 days** | VB-G RAM G Act, 2025 (replaced MGNREGA) |
 | Deadline to provide work | **15 days** | VB-G RAM G Act, 2025 |
 | Farm-season pause | up to **60 days** a year | Notified by each state |
+| Unemployment allowance | at least ¼ of the wage rate for the first 30 days, paid within **15 days** of falling due | Sec. 11 |
+| Complaint | looked into within **7 working days**, resolved within **15 days**, else it goes up a level by itself | Sch. I para 28 |
+| Appeal | filed within **45 days** of the order, decided within **30 days** | Sch. I para 28 |
+| Wages | within **15 days** of the muster roll closing; **0.05% a day** of the unpaid wages after the 16th day | Sch. II para 6 |
 
 In code, the due date is the later of (request date + 15 days) and the start date.
 
@@ -371,8 +419,11 @@ The pause windows below are *sample dates*, labelled as such in **Settings**. Re
 | Bihar | `BH` | 1–31 Jul · 15 Dec–5 Jan |
 | Jharkhand | `JH` | 5–31 Jul · 20 Dec–10 Jan |
 | Odisha | `OR` | 25 Jun–20 Jul · 10–31 Dec |
+| Andhra Pradesh | `AP` | 1 Jul–15 Aug · 15 Mar–15 Apr |
+| Telangana | `TS` (or `TG`) | 1 Jul–15 Aug · 15 Mar–15 Apr |
+| Karnataka | `KN` | 15 Jun–31 Jul · 15 Oct–15 Nov |
 
-The agent says only what a worker *may* be entitled to. The allowance PDF states that the allowance depends on the rules and on officials' decisions.
+The agent says only what a worker *may* be entitled to. The allowance PDF states that the allowance depends on the rules and on officials' decisions. States fill in details (forms, who hears appeals, holidays), so every letter is a labelled draft for the union to check. The wage rate (from 1 July 2026: ₹300 a day in Bihar, Jharkhand and Odisha, ₹312 in Andhra Pradesh, ₹308 in Telangana, ₹382 in Karnataka) and holidays are editable in Settings.
 
 ## Privacy and Safety
 
@@ -381,34 +432,54 @@ Built into every call:
 - **Consent first.** Nothing is recorded before “haan”. On “na”, nothing is stored.
 - **Sharing is opt-in.** A copy goes to the union only on an explicit “haan”.
 - **No secrets.** OTPs, PINs and bank details are never requested, and are blanked out if spoken.
-- **Right to delete.** “mera data hatao” deletes everything for that phone number. The dashboard can delete single receipts.
+- **Right to delete.** “mera data hatao” deletes everything for that phone number, after a spoken “are you sure?”. The dashboard can delete single receipts.
+- **One number per device.** In the browser prototype each device gets its own sample caller ID, so a delete on one device never touches receipts made on another.
 - **No location leaks.** Uploaded photos are re-encoded, which strips location metadata.
+- **Uploads stay what they are.** A recording is only ever served back as audio, and a job-card photo sent before consent or after the receipt is not stored. Every response says `nosniff` and can't be framed, and personal data is sent with `no-store`.
+- **No free voice.** `/api/tts` voices only lines the agent itself said, so nobody can use the app to spend its Sarvam credit.
+- **Checks without personal data.** The check page a QR code opens, and the record book download, show fingerprints, dates and yes/no results only, never names, numbers or villages. A deleted receipt leaves a line saying it was deleted, with nothing that can be traced back.
+- **Phone line.** Every Twilio webhook must carry Twilio's signature, and one call's webhooks can't drive another. Recordings are fetched only from Twilio's own API and deleted there once copied. Only signed-in helpers can place calls (at most 30 an hour, never the same number twice in 90 seconds), and check-in calls only go to numbers that came from the phone network, never to a typed sample caller ID.
 - **Stored locally.** Receipts, recordings and files stay in the Docker volume on the machine running the app. Speech recognition itself runs on Google's servers in browser mode, or on Sarvam's with a key.
 
 > [!WARNING]
-> This prototype has **no login**. Put authentication in front of it before using it with real workers.
+> Set `HELPER_PIN` before letting anyone else open the app. Without it the app is open to anyone who can reach it. A single shared PIN is a first step; per-helper accounts come before a field pilot.
 
 ## API
 
 | Route | What it does |
 |---|---|
+| `GET /api/config` | App version, voice and extractor mode, whether sign-in is needed, the four languages (speech codes, month names, phone line) and the six states |
+| `POST /api/login` · `POST /api/logout` | Helper sign-in with `HELPER_PIN` (a signed, HTTP-only cookie for 12 hours) · sign out |
 | `POST /api/calls` | Start a call |
-| `POST /api/calls/{id}/turn` | One turn: `{transcript, confidence, peak, event}` |
-| `/api/calls/{id}/language` · `/photo` · `/hangup` | Language chip · job-card photo · hang up |
+| `POST /api/calls/{id}/turn` | One turn: `{transcript, confidence, peak, event}`, or `{keys}` from the keypad |
+| `/api/calls/{id}/language` · `/photo` · `/hangup` | The helper's language menu (`hi`, `od`, `te`, `kn`; a call never switches by itself) · job-card photo · hang up |
 | `GET /api/requests` | Receipts with the village summary and the SMS outbox |
 | `GET /api/requests/{id}/files/{file}` | `application.pdf`, `application.png`, `allowance.pdf`, `stamped`, `jobcard`, `audio-N` |
 | `POST /api/requests/{id}/audio` · `/stamped` | Call recording · stamped-copy photo |
 | `GET` · `PUT /api/settings` | Pause dates, contacts, caller ID, voice options |
-| `POST /api/stt` · `POST /api/tts` | Sarvam proxy |
+| `POST /api/stt` · `POST /api/tts` | Sarvam proxy (TTS voices only the agent's own lines) |
+| `GET /v/{id}` · `GET /api/verify/{id}` · `GET /api/book` | The public check page a QR code opens · the same check as JSON · the whole record book (fingerprints only) |
+| `GET /api/requests/{id}/qr.svg` · `POST /api/requests/{id}/tamper` | The receipt's QR code · demo only (`DEMO_TOOLS`): change the stored dates and change them back |
+| `PUT /api/requests/{id}/case` · `POST /api/requests/{id}/letters/{kind}` | Complaint dates, registration number, order, muster roll date, calls on/off (each change is sealed) · draft a letter: `grievance`, `escalation`, `appeal`, `wages` |
+| `POST /phone/voice` · `/phone/lang` · `/phone/turn` · `/phone/status` · `/phone/recording` | Twilio's webhooks (signature checked, no sign-in). `/phone/voice?lang=te` skips the language menu |
+| `POST /api/phone/call` · `POST /api/requests/{id}/phone-call` · `GET /api/phone/live` | Call a worker back · a real check-in call · the live call panel |
 | `GET /api/health` | Health check |
+
+With `HELPER_PIN` set, every `/api/` route except health, config, login, logout and the receipt check needs the sign-in cookie. Twilio's `/phone/` webhooks are checked by their signature instead.
 
 ## The Demo (3 Beats, ~3 minutes)
 
 1. **Happy path.** Press **कॉल करें · Call**, say “haan”, then speak a request (or tap a sample reply in **Helper & demo controls**). The agent reads it back with the weekday and records it as `KKR-000N`. It shows the one-page application with its stamp box and the countdown to the due date.
 2. **Farm-season pause.** Give a start date inside a sample pause window, e.g. “20 दिसंबर से” with a Bihar `BH` job card (the helper panel suggests one). The agent names the pause and offers the day after it ends.
-3. **Due-date check-in.** Open **Receipts**, press **📞 Due date** on a receipt and answer “नहीं”. The receipt turns red, and the allowance-request PDF appears with union and block-office numbers. Answer “हाँ … 10 दिन” instead and it turns green with the days logged.
+3. **Due-date check-in.** Open **Receipts**, press **📞 Due date** on a receipt and answer “नहीं”. The receipt turns red and the agent asks once whether to prepare the allowance request and a complaint letter. “नहीं”, cancel or hanging up drafts nothing; “हाँ” drafts both, with union and block-office numbers. Answer “हाँ … 10 दिन” to the first question instead and it turns green with the days logged.
 
-**Helper & demo controls** also has *Simulate unclear audio*, *Simulate 8 s silence*, “मेरा डेटा हटाओ” and a job-card photo upload. Sample replies always carry valid dates and go through the same pipeline as speech. Set `DEMO_TODAY` to freeze “today” for a recording. [`docs/demo-script.md`](docs/demo-script.md) has the full 3-minute script.
+With two more minutes:
+
+4. **Proof nobody can quietly change.** Press **🔍 Check** on the receipt (or scan the PDF's QR code with a phone, once a public address is set): green. Press **🧪 Simulate tampering** and check again: red, “changed after it was made”. Press **↩ Undo the change**.
+5. **The rest of the law.** On the receipt press **📞 Due date** (marked *demo*: the call acts as if today were the due date), answer “नहीं”, then “हाँ” to the offer. The allowance request and the complaint letter open as drafts with their legal basis, and the receipt's timeline shows the next clocks (7 working days, 15 days).
+6. **Telugu and Kannada.** Pick **తెలుగు** or **ಕನ್ನಡ** on the call screen before pressing Call (or say “Telugu lo matladandi” mid-call). The lines, read-back, receipt, PDF, letters and check page follow, and the call stays in that language. For spoken replies on a laptop use Microsoft Edge or a Sarvam key: Chrome has no Telugu or Kannada voice.
+
+**Helper & demo controls** also has *Simulate unclear audio*, *Simulate 8 s silence*, “मेरा डेटा हटाओ” and a job-card photo upload. On a laptop the keypad phone on the left has working keys; on a phone, the ⌨ chip on the call bar opens the keypad. Sample replies always carry valid dates and go through the same pipeline as speech. Set `DEMO_TODAY` to freeze “today” for a recording. [`docs/demo-script.md`](docs/demo-script.md) has the full 3-minute script, and [`docs/final-round-playbook.md`](docs/final-round-playbook.md) has the live demo for 13 December, with the spoken dates that work on that day.
 
 ## Built by Voice with Wispr Flow
 
@@ -423,13 +494,14 @@ India Runs on Voice is about building by talking, not typing.
 
 | Today (prototype) | Next |
 |---|---|
-| A **simulated** phone call in the browser, not telephony | The same dialogue behind an IVR or a voice-agent number, with real SMS and WhatsApp delivery |
+| The phone line is built for Twilio and tested against simulated, signed Twilio webhooks, but not yet on a live number. Twilio's free trial can take incoming calls from up to five verified numbers in Hindi, Telugu and Kannada (leave `TWILIO_ACCOUNT_SID` empty), but blocks recording, calling workers back and Odia. Twilio's Telugu and Kannada speech recognition is untested on a live call. Indian numbers need an Indian provider with business KYC | A live Indian number through a KYC'd Indian provider (the adapter is one file, `phone.py`), a missed-call-and-call-back number, and real SMS and WhatsApp delivery |
 | Zero-key mode relies on the browser's speech recognition, which often mishears rural Hindi, dialects, names and digits | Sarvam mode as the default, which is closer to how this would run in the field |
-| Prompts in Hindi and Odia; Bhojpuri, Magahi and Maithili go through the Hindi model | Every language Sarvam supports: speech-to-text in all 22 Indian languages `saaras:v4` covers (Maithili among them), and spoken replies in every language `bulbul` voices cover (10 Indian languages today), with on-screen text where no voice exists yet |
-| Odia prompts drafted for this prototype | Review by a native Odia speaker, and the same review for every new language |
+| Prompts in Hindi, Odia, Telugu and Kannada; Bhojpuri, Magahi and Maithili go through the Hindi model | Every language Sarvam supports: speech-to-text in all 22 Indian languages `saaras:v4` covers (Maithili among them), and spoken replies in every language `bulbul` voices cover (10 Indian languages today), with on-screen text where no voice exists yet |
+| Odia, Telugu and Kannada lines drafted for this prototype (every Telugu and Kannada line is listed with its English in [docs/native-review-te-kn.md](docs/native-review-te-kn.md)) | Review by native speakers before any field use, and the same review for every new language |
 | Job-card photos are attached for a person to check | Reading the job card from the photo automatically |
 | Pause dates, union and block-office numbers are samples | Each state's notified pause dates and real contacts, and a check that requests reach official records |
-| No authentication or multi-user access control | Login and access control for unions and helpers before use with real workers |
+| One shared helper PIN (`HELPER_PIN`) | Separate accounts for each union and helper, with each one seeing only their own villages |
+| Calls in progress live in the app's memory, so a restart cuts them (the screen says so; saved receipts stay) | Call state in the database, so a restart or a second server doesn't drop a caller |
 | Wispr Flow is not used at runtime | Wispr Flow's API as another speech engine, if we get access |
 
 ## Team
@@ -444,7 +516,7 @@ India Runs on Voice is about building by talking, not typing.
 
 ## License
 
-MIT for the code. The fonts (Noto Sans, Noto Sans Devanagari, Noto Sans Oriya, Tiro Devanagari Hindi, IBM Plex Mono) are under the SIL Open Font License 1.1.
+MIT for the code. The fonts (Noto Sans, Noto Sans Devanagari, Noto Sans Oriya, Noto Sans Telugu, Noto Sans Kannada, Tiro Devanagari Hindi, Tiro Telugu, Tiro Kannada, IBM Plex Mono) are under the SIL Open Font License 1.1. The copy of Noto Sans Kannada Bold used for PDFs (`backend/app/fonts/`) is modified: its Latin and other non-Kannada characters were taken out of its character map, so Latin text on a Kannada PDF uses Noto Sans Bold. The font is otherwise unchanged and stays under the same licence.
 
 Kaam Ki Rasid is an independent project built for India Runs on Voice. It is not made or endorsed by Scaler or Wispr Flow.
 

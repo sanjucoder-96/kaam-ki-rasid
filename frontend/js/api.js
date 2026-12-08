@@ -10,6 +10,9 @@ export async function api(path, { method = 'GET', body, form } = {}) {
   const res = await fetch(path, opts);
   const type = res.headers.get('content-type') || '';
   const data = type.includes('application/json') ? await res.json() : await res.text();
+  if (res.status === 401 && data && data.detail === 'helper_login_required') {
+    window.dispatchEvent(new CustomEvent('kkr-login-required'));
+  }
   if (!res.ok) {
     const err = new Error((data && data.detail) || res.statusText || 'Request failed');
     err.status = res.status;

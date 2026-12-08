@@ -1,9 +1,12 @@
-import { api, uploadFile } from './api.js';
-import { Voice, support } from './voice.js';
+import { api, uploadFile } from './api.js?v=1.4.0';
+import { Voice, support } from './voice.js?v=1.4.0';
+import { t, lang as uiLang, HTML_LANG } from './i18n.js?v=1.4.0';  // v4-lang
 
 // ------------------------------------------------------------ helpers
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// An icon from the sprite in index.html (decorative: the text next to it says the same).
+const ic = (name) => `<svg class="ic" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MONTHS_HI = ['जनवरी', 'फ़रवरी', 'मार्च', 'अप्रैल', 'मई', 'जून', 'जुलाई', 'अगस्त', 'सितंबर', 'अक्टूबर', 'नवंबर', 'दिसंबर'];
 const DAYS_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -18,12 +21,49 @@ const STATE_LABEL = {
   CONSENT: 'Consent', REQUEST: 'Request', ASK: 'Asking one field', READBACK: 'Read-back', WHICH_WRONG: 'What is wrong?',
   FIELD_CONFIRM: 'Confirming a correction', ANYTHING_ELSE: 'Anything else?', PAUSE_OFFER: 'Farm-season check',
   SHARE: 'Proof saved', CALLBACK: 'Incomplete — callback?', JOBCARD_PHOTO: 'Job card photo', CHECKIN_ASK: 'Check-in call',
-  CHECKIN_DAYS: 'Check-in: days worked', ENDED: 'Call ended',
+  CHECKIN_DAYS: 'Check-in: days worked', DELETE_CONFIRM: 'Delete data? (confirming)', ENDED: 'Call ended',
+  GRIEVANCE_OFFER: 'Complaint letter? (only if they say yes)',
+};
+// The Act's clocks after the due date (rules.case_steps on the server)
+const CHECKIN_LABEL = {
+  before: '5 days before', due: 'Due date', enquiry: 'Complaint · 7 working days', resolve: 'Complaint · 15 days', wages: 'Wages',
+};
+const STEP_LABEL = {
+  asked: ['माँग दर्ज', 'Asked'],
+  due: ['काम की तारीख़', 'Work due'],
+  allowance: ['भत्ता', 'Allowance paid by'],
+  grievance: ['शिकायत', 'Complaint filed'],
+  enquiry: ['जाँच', 'Enquiry · 7 working days'],
+  resolve: ['हल', 'Resolved · 15 days'],
+  escalated: ['ज़िला स्तर', 'Sent to the district'],
+  order: ['आदेश', 'Order on it'],
+  appeal: ['अपील', 'Appeal by · 45 days'],
+  wages: ['मज़दूरी', 'Wages by · 15 days'],
+};
+const STEP_MARK = { done: '✓', late: '!', next: '', later: '' };
+const LETTER_NAME = {
+  grievance: ['शिकायत', 'Complaint letter'], escalation: ['ज़िला स्तर', 'Letter to the district'],
+  appeal: ['अपील', 'Appeal'], wages: ['मज़दूरी', 'Wage claim'],
 };
 
 function parseISO(d) { const [y, m, day] = d.split('-').map(Number); return new Date(y, m - 1, day); }
 function fmtDateEn(iso) { if (!iso) return '—'; const d = parseISO(iso); return `${DAYS_EN[d.getDay()]}, ${d.getDate()} ${MONTHS_EN[d.getMonth()]} ${d.getFullYear()}`; }
-function fmtDateHi(iso) { if (!iso) return '—'; const d = parseISO(iso); return `${d.getDate()} ${MONTHS_HI[d.getMonth()]}`; }
+function fmtDateShort(iso) {
+  if (!iso) return '—';
+  const d = parseISO(iso);
+  const thisYear = (S.today || S.config?.today || '').slice(0, 4);
+  return `${d.getDate()} ${MONTHS_EN[d.getMonth()]}${String(d.getFullYear()) === thisYear ? '' : ` ${d.getFullYear()}`}`;
+}
+// v4-lang: a date in a receipt's or call's own language ("14 డిసెంబర్"); month names come from /api/config
+function langInfo(code) { return (S.config?.languages || []).find((l) => l.code === code) || null; }
+function langLabel(code) { return langInfo(code)?.label || ({ hi: 'हिंदी', od: 'ଓଡ଼ିଆ', te: 'తెలుగు', kn: 'ಕನ್ನಡ' }[code] || code); }
+function fmtDateLocal(iso, l) {
+  if (!iso) return '—';
+  const d = parseISO(iso);
+  return `${d.getDate()} ${(langInfo(l)?.months || MONTHS_HI)[d.getMonth()]}`;
+}
+// "<span lang=te>…</span>": the right font and screen-reader voice for a word in the call's language
+const inLang = (text, l) => `<span lang="${HTML_LANG[uiLang(l)]}">${esc(text)}</span>`;
 // Server times are IST wall-clock strings ("2026-11-29T10:30:00+05:30"): show them as-is,
 // whatever time zone the viewer's browser is in.
 function partsOf(iso) {
@@ -36,7 +76,7 @@ function fmtDT(iso) {
 }
 function namesText(names, withRoman = true) {
   if (!names || !names.length) return '—';
-  const main = names.map((n) => (n.rel ? `${esc(n.name)} (${esc(n.rel)})` : esc(n.name))).join(', ');
+  const main = names.map((n) => (n.rel ? `${esc(n.name)} (${esc(n.rel_local || n.rel)})` : esc(n.name))).join(', ');
   if (!withRoman) return main;
   const roman = names.map((n) => (n.rel ? `${esc(n.roman)} (${REL_EN[n.rel] || esc(n.rel)})` : esc(n.roman))).join(', ');
   return roman && roman !== main ? `${main}<span class="rom">${roman}</span>` : main;
@@ -64,7 +104,10 @@ function toast(msg, warn = false, ms = 4200) {
 // ------------------------------------------------------------ state
 const S = {
   config: null,
-  lang: 'hi',
+  keys: '',      // keypad digits typed so far
+  keypad: null,  // what the keypad can answer now: yes_no | days | start_date | job_card (phone.hint_for)
+  lang: 'hi',      // the call's language: changes only when the caller asks out loud, or from the language menu
+  pickLang: 'hi',  // v4-lang: the language picked for the next call (never taken from the last call)
   callId: null,
   kind: 'request',
   ended: true,
@@ -79,17 +122,65 @@ const S = {
   timer: null,
   started: 0,
   notices: new Set(),
+  today: null,
+  drafted: { allowance: null, letters: {} },  // PDFs drafted during the current call
 };
 let voice;
 
 // ------------------------------------------------------------ boot
+// Each browser gets its own sample caller ID, so "mera data hatao" from one device
+// never touches receipts made on another. It keeps the "+91 90000" prefix of the other
+// sample numbers, so it reads as a sample and not as someone's real phone number.
+function deviceCallerId() {
+  let id = '';
+  try { id = localStorage.getItem('kkr-caller') || ''; } catch { /* storage may be blocked */ }
+  if (!id) {
+    let n;
+    do { n = String(Math.floor(Math.random() * 100000)).padStart(5, '0'); }
+    while (n === '00001' || n.startsWith('0099')); // the settings default and the SAMPLE receipts
+    id = `+91 90000 ${n}`;
+    saveCallerId(id);
+  }
+  return id;
+}
+function saveCallerId(id) { try { localStorage.setItem('kkr-caller', id); } catch { /* ignore */ } }
+
+function askForPin() {
+  const box = $('#login');
+  if (!box.hidden) return new Promise((resolve) => box.addEventListener('kkr-signed-in', resolve, { once: true }));
+  box.hidden = false;
+  $('#login-err').textContent = '';
+  $('#login-pin').value = '';
+  setTimeout(() => $('#login-pin').focus(), 50);
+  return new Promise((resolve) => {
+    $('#login-form').onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        await api('/api/login', { method: 'POST', body: { pin: $('#login-pin').value } });
+        box.hidden = true;
+        box.dispatchEvent(new Event('kkr-signed-in'));
+        resolve();
+      } catch (err) {
+        $('#login-err').textContent = err.status === 429 ? err.message : 'Wrong PIN. Try again.';
+      }
+    };
+  });
+}
+
 async function boot() {
   try {
     S.config = await api('/api/config');
+    if (S.config.auth && !S.config.signed_in) {
+      await askForPin();
+      S.config = await api('/api/config');
+    }
   } catch {
     toast('Cannot reach the server.', true);
     return;
   }
+  window.addEventListener('kkr-login-required', () => {
+    askForPin().then(() => toast('Signed in. Please try that again.'));
+  });
   const mode = S.config.voice;
   voice = new Voice({
     mode,
@@ -99,21 +190,26 @@ async function boot() {
     onNotice: (msg) => { if (!S.notices.has(msg)) { S.notices.add(msg); toast(msg, true, 6000); } },
   });
   renderModes();
-  $('#caller-id').value = S.config.settings.caller_id || '';
+  $('#caller-id').value = deviceCallerId();
+  $('#caller-id').addEventListener('change', () => saveCallerId($('#caller-id').value.trim()));
   const hints = [];
   if (!support.secure) hints.push('Microphone needs https:// or http://localhost — open the app at http://localhost:8080.');
   if (mode === 'browser' && !support.recognition) hints.push('This browser has no speech recognition: use Chrome, or type replies in the helper box.');
   if (hints.length) $('#precall-hint').textContent = hints.join(' ');
   bindUI();
+  renderLangSeg();  // v4-lang
   applyPrefsToForm();
 }
 
 function renderModes() {
   const c = S.config;
-  const voiceLabel = c.voice === 'sarvam' ? 'Sarvam AI' : 'Browser';
-  const ex = c.extractor === 'rules' ? 'Rules' : `LLM · ${c.extractor}`;
-  $('#modes').innerHTML = `<span class="mode">Voice <b>${voiceLabel}</b></span><span class="mode">Extract <b>${esc(ex)}</b></span>`
-    + (c.demo_today ? `<span class="mode">Demo date <b>${esc(c.today)}</b></span>` : '');
+  const voiceLabel = c.voice === 'sarvam' ? 'Sarvam AI voice' : 'Browser voice';
+  const ex = c.extractor === 'rules' ? 'Rule-based fields' : `LLM fields · ${c.extractor}`;
+  // "Demo date" must be gone from the header on the day (the playbook checks for it)
+  $('#modes').innerHTML = (c.demo_today ? `<span class="mode mode-demo" title="DEMO_TODAY is set">Demo date <b>${esc(fmtDateShort(c.today))}</b></span>` : '')
+    + `<span class="mode">${voiceLabel}</span><span class="mode">${esc(ex)}</span>`;
+  const d = c.today ? parseISO(c.today) : new Date();
+  $('#hs-date').textContent = `${DAYS_EN[d.getDay()]} ${d.getDate()} ${MONTHS_EN[d.getMonth()]}`;
 }
 
 // ------------------------------------------------------------ navigation
@@ -124,21 +220,19 @@ function show(view) {
   }
   if (view === 'dash') loadDash();
   if (view === 'settings') loadSettings();
+  phoneWatch(view === 'dash');
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 function bindUI() {
   document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => show(b.dataset.view)));
   document.querySelectorAll('[data-goto]').forEach((b) => b.addEventListener('click', () => show(b.dataset.goto)));
-  document.querySelectorAll('#lang-seg button').forEach((b) => b.addEventListener('click', () => {
-    S.lang = b.dataset.lang;
-    document.querySelectorAll('#lang-seg button').forEach((x) => x.setAttribute('aria-checked', String(x === b)));
-  }));
+  bindLangSeg();  // v4-lang
   $('#dial-btn').addEventListener('click', () => startCall({ kind: 'request' }));
   $('#again-btn').addEventListener('click', resetToPrecall);
   $('#mic-btn').addEventListener('click', onMic);
   $('#hangup-btn').addEventListener('click', hangup);
-  $('#lang-chip').addEventListener('click', switchLanguage);
+  bindLangMenu();  // v4-lang
   $('#sub-chip').addEventListener('click', () => {
     prefs.subs = { roman: 'en', en: 'off', off: 'roman' }[prefs.subs];
     prefs.save();
@@ -147,23 +241,31 @@ function bindUI() {
     if (S.lastMsg) renderAgent(S.lastMsg);
   });
   renderSubChip();
+  $('#keypad-chip').addEventListener('click', () => {
+    const k = $('#keypad');
+    k.hidden = !k.hidden;
+    $('#keypad-chip').setAttribute('aria-expanded', String(!k.hidden));
+    renderKeypad();
+  });
+  document.querySelectorAll('#keypad [data-key]').forEach((b) => b.addEventListener('click', () => pressKey(b.dataset.key)));
   $('#say-form').addEventListener('submit', (e) => {
     e.preventDefault();
-    const t = $('#say-input').value.trim();
-    if (!t) return;
+    const text = $('#say-input').value.trim();
+    if (!text) return;
     $('#say-input').value = '';
-    sendText(t);
+    sendText(text);
   });
   $('#sim-unclear').addEventListener('click', () => interruptAnd(() => sendTurn({ transcript: '', event: 'unclear' })));
   $('#sim-silence').addEventListener('click', () => interruptAnd(() => sendTurn({ event: 'no_speech' })));
-  $('#say-delete').addEventListener('click', () => sendText('मेरा डेटा हटाओ'));
+  $('#say-delete').addEventListener('click', () => sendText(t(S.lang, 'delete_phrase')));
   $('#photo-input').addEventListener('change', onPhoto);
   $('#add-samples').addEventListener('click', async () => { await api('/api/samples', { method: 'POST' }); loadDash(); });
   $('#clear-samples').addEventListener('click', async () => { await api('/api/samples', { method: 'DELETE' }); loadDash(); });
   $('#settings-form').addEventListener('submit', saveSettings);
+  $('#dial-form').addEventListener('submit', dialWorker);
   $('#reset-settings').addEventListener('click', async () => {
     const s = await api('/api/settings/reset', { method: 'POST' });
-    S.config.settings = s;
+    S.config = await api('/api/config');
     fillSettings(s);
     $('#save-note').textContent = 'Reset to the sample settings.';
   });
@@ -173,11 +275,131 @@ function bindUI() {
 }
 
 function renderSubChip() {
-  $('#sub-chip').textContent = { roman: 'Aa Hinglish', en: 'Aa English', off: 'Aa off' }[prefs.subs];
+  // only Hindi lines have a Hinglish (romanised) subtitle; the other languages show English
+  const roman = S.callId && S.lang !== 'hi' ? 'Aa English' : 'Aa Hinglish';
+  $('#sub-chip').textContent = { roman, en: 'Aa English', off: 'Aa off' }[prefs.subs];
+}
+
+// ------------------------------------------------------------ v4-lang: languages
+// The picker before a call, and the menu under the language chip during one. A call's language changes only
+// when the caller asks out loud ("Telugu lo matladandi") or the helper picks it here: never by guessing.
+const LANG_EXTRA = { hi: '+ भोजपुरी · मगही · मैथिली' };  // Hindi also understands these (Sarvam, or typed)
+
+function letterName(k, l) { return [LETTER_NAME[k] ? t(l, `l_${k}`) : k, (LETTER_NAME[k] || [k, k])[1]]; }
+
+function renderLangSeg() {
+  const langs = S.config?.languages;
+  if (!langs?.length) return;  // an older server: keep the buttons in index.html
+  if (!langs.some((l) => l.code === S.pickLang)) S.pickLang = langs[0].code;
+  applyPickLang();
+  $('#lang-seg').innerHTML = langs.map((l) => `<button type="button" role="radio" data-lang="${esc(l.code)}" aria-checked="${l.code === S.pickLang}"
+    tabindex="${l.code === S.pickLang ? 0 : -1}"><span class="lang-native" lang="${esc(l.html)}">${esc(l.label)}</span><small>${esc(l.en)}</small>${LANG_EXTRA[l.code] ? `<small lang="hi">${esc(LANG_EXTRA[l.code])}</small>` : ''}</button>`).join('');
+}
+
+function pickLanguage(code, focus = false) {
+  S.pickLang = code;
+  applyPickLang();
+  document.querySelectorAll('#lang-seg button').forEach((x) => {
+    const on = x.dataset.lang === code;
+    x.setAttribute('aria-checked', String(on));
+    x.tabIndex = on ? 0 : -1;
+    if (on && focus) x.focus();
+  });
+}
+
+function bindLangSeg() {
+  const seg = $('#lang-seg');
+  seg.addEventListener('click', (e) => { const b = e.target.closest('button[data-lang]'); if (b) pickLanguage(b.dataset.lang); });
+  seg.addEventListener('keydown', (e) => {  // a radio group: the arrow keys move the choice
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const codes = [...seg.querySelectorAll('button[data-lang]')].map((b) => b.dataset.lang);
+    const i = codes.indexOf(S.pickLang);
+    pickLanguage(codes[(i + step + codes.length) % codes.length], true);
+  });
+}
+
+// Before a call: the dial button and the handset's screen speak the picked language
+function applyPickLang() {
+  const l = uiLang(S.pickLang);
+  const h = HTML_LANG[l];
+  $('#dial-btn .dial-label').innerHTML = `${inLang(t(l, 'call'), l)} · Call`;
+  const name = $('.hs-pre .hs-name');
+  if (name) { name.textContent = t(l, 'brand'); name.setAttribute('lang', h); }
+  const soft = $('.hs-soft-pre');
+  if (soft) soft.innerHTML = `☎ ${inLang(t(l, 'call'), l)} · Call`;
+}
+
+function renderLangMenu() {
+  $('#lang-menu').innerHTML = (S.config?.languages || []).map((l) => `<button type="button" role="menuitemradio" data-lang="${esc(l.code)}"
+    aria-checked="${l.code === S.lang}"${l.code === S.lang ? ' aria-current="true"' : ''}><span lang="${esc(l.html)}">${esc(l.label)}</span><small>${esc(l.en)}</small></button>`).join('');
+}
+
+function openLangMenu(open) {
+  const menu = $('#lang-menu');
+  const want = open ?? menu.hidden;
+  if (want && (S.ended || !S.callId)) return;
+  if (want) renderLangMenu();
+  menu.hidden = !want;
+  $('#lang-chip').setAttribute('aria-expanded', String(want));
+  if (want) (menu.querySelector('[aria-checked="true"]') || menu.querySelector('button'))?.focus();
+}
+
+function bindLangMenu() {
+  const chip = $('#lang-chip');
+  const menu = $('#lang-menu');
+  chip.addEventListener('click', () => openLangMenu());
+  menu.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-lang]');
+    if (!b) return;
+    openLangMenu(false);
+    chip.focus();
+    switchLanguage(b.dataset.lang);
+  });
+  menu.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' || e.key === 'Tab') { openLangMenu(false); if (e.key === 'Escape') chip.focus(); return; }
+    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const items = [...menu.querySelectorAll('button')];
+    items[(items.indexOf(document.activeElement) + step + items.length) % items.length]?.focus();
+  });
+  document.addEventListener('click', (e) => {
+    if (!menu.hidden && !menu.contains(e.target) && !chip.contains(e.target)) openLangMenu(false);
+  });
+}
+
+// Everything on the call screen that speaks the call's language follows it (the helper's own words stay English).
+function applyCallLang() {
+  const l = S.lang;
+  const h = HTML_LANG[l];
+  const chip = $('#lang-chip');
+  chip.textContent = langLabel(l);
+  chip.setAttribute('lang', h);
+  chip.setAttribute('aria-label', `Call language: ${langInfo(l)?.en || l}. Change`);
+  const brand = $('.agent-label .dv');
+  if (brand) { brand.textContent = t(l, 'brand'); brand.setAttribute('lang', h); }
+  const you = $('.slip-label .dv');
+  if (you) { you.textContent = t(l, 'you'); you.setAttribute('lang', h); }
+  // the handset during and after the call
+  const hsIn = $('.hs-in .hs-name');
+  if (hsIn) { hsIn.textContent = t(l, 'brand'); hsIn.setAttribute('lang', h); }
+  const hsAfter = $('.hs-after .hs-name');
+  if (hsAfter) { hsAfter.textContent = t(l, 'mic_off'); hsAfter.setAttribute('lang', h); }
+  const softAfter = $('.hs-soft-after');
+  if (softAfter) softAfter.innerHTML = `☎ ${inLang(t(l, 'new_call'), l)} · New call`;
+  $('#rb-title').innerHTML = `${inLang(t(l, 'heard'), l)} <span>What I heard · read-back</span>`;
+  $('#say-input').setAttribute('lang', h);
+  $('#say-input').placeholder = `Type what the caller says… / ${t(l, 'type_here')}`;
+  $('#say-delete').innerHTML = `“${inLang(t(l, 'delete_phrase'), l)}”`;
+  renderSubChip();
+  if (!$('#lang-menu').hidden) renderLangMenu();
 }
 
 // ------------------------------------------------------------ the call
 function resetToPrecall() {
+  openLangMenu(false);
   $('#aftercall').hidden = true;
   $('#incall').hidden = true;
   $('#precall').hidden = false;
@@ -185,7 +407,7 @@ function resetToPrecall() {
   S.ended = true;
 }
 
-async function startCall({ kind = 'request', requestId = null, which = null } = {}) {
+async function startCall({ kind = 'request', requestId = null, which = null, jump = false } = {}) {
   show('call');
   await voice.unlock();
   const micOk = await voice.openMic();
@@ -199,8 +421,8 @@ async function startCall({ kind = 'request', requestId = null, which = null } = 
     resp = await api('/api/calls', {
       method: 'POST',
       body: kind === 'checkin'
-        ? { kind, request_id: requestId, which }
-        : { kind, lang: S.lang, caller_id: $('#caller-id').value.trim() || null },
+        ? { kind, request_id: requestId, which, jump }
+        : { kind, lang: S.pickLang, caller_id: $('#caller-id').value.trim() || null },
     });
   } catch (e) {
     toast(`Could not start the call: ${e.message}`, true);
@@ -213,6 +435,7 @@ async function startCall({ kind = 'request', requestId = null, which = null } = 
   S.request = resp.request || null;
   S.lastFields = {};
   S.lastMsg = null;
+  S.drafted = { allowance: null, letters: {} };
   $('#precall').hidden = true;
   $('#aftercall').hidden = true;
   $('#incall').hidden = false;
@@ -229,7 +452,8 @@ async function startCall({ kind = 'request', requestId = null, which = null } = 
     $('#call-timer').textContent = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
   }, 500);
   if (kind === 'checkin' && resp.request) {
-    $('#receipt-slot').innerHTML = `<p class="eyebrow">Simulated ${which === 'before' ? '5-days-before' : 'due-date'} check-in call · ${esc(resp.request.id)}</p>`;
+    $('#receipt-slot').innerHTML = `<p class="eyebrow">Simulated check-in call · ${esc(CHECKIN_LABEL[which] || which)} · ${esc(resp.request.id)}</p>
+      ${resp.demo_date ? `<p class="demo-note"><span class="tag tag-warn">demo</span> This call acts as if today were <b>${esc(fmtDateEn(resp.demo_date))}</b>, the deadline for this step. Answers are saved marked as a demo.</p>` : ''}`;
   }
   await handle(resp);
 }
@@ -244,12 +468,17 @@ function interruptAnd(fn) {
 
 async function handle(resp) {
   const gen = ++S.gen;
-  S.lang = resp.lang;
-  $('#lang-chip').textContent = S.lang === 'od' ? 'ଓଡ଼ିଆ' : 'हिंदी';
+  S.lang = uiLang(resp.lang);  // the call's language, as the server keeps it (locked unless asked)
+  applyCallLang();
+  S.keypad = resp.keypad || null;
+  S.keys = '';
+  renderKeypad();
   $('#call-state').textContent = STATE_LABEL[resp.state] || resp.state;
   if (S.kind === 'request') renderFields(resp.fields, resp.focus);
   renderSuggestions(resp.suggestions || []);
   if (resp.request) S.request = resp.request;
+  renderSteps(S.kind === 'request' ? resp.state : null);
+  renderCase(S.kind === 'checkin' ? S.request : null);
   const photoBtn = $('#photo-btn');
   photoBtn.classList.toggle('is-offered', !!(resp.offer_photo || resp.await_photo));
   if (resp.offer_photo || resp.await_photo) $('#helper').open = true;
@@ -261,6 +490,8 @@ async function handle(resp) {
     bindReceipt($('#receipt-slot'), resp.receipt);
   }
   if (resp.checkpoint_audio && resp.request_id) checkpointAudio(resp.request_id);
+  if (resp.allowance?.url) S.drafted.allowance = resp.allowance.url;
+  if (resp.letter) Object.assign(S.drafted.letters, resp.letter);
   if (resp.sms) toast(`SMS sent to ${resp.sms.phone}: ${resp.sms.text}`, false, 7000);
 
   S.skipSpeech = false;
@@ -276,7 +507,7 @@ async function handle(resp) {
     $('#agent-card').classList.remove('is-speaking');
     if (gen !== S.gen && !resp.ended) return;
   }
-  if (resp.ended) { await finishCall(resp); return; }
+  if (resp.ended) { openLangMenu(false); await finishCall(resp); return; }
   setMic('idle');
   const wantListen = resp.listen && !resp.await_photo && (prefs.autoListen || S.forceListen);
   S.skipSpeech = false;
@@ -285,10 +516,12 @@ async function handle(resp) {
 }
 
 function renderAgent(m) {
+  const fresh = S.lastMsg !== m;
   S.lastMsg = m;
   const el = $('#agent-text');
   el.textContent = m.text;
-  el.setAttribute('lang', m.lang === 'od' ? 'or' : 'hi');
+  if (fresh) { el.classList.remove('is-in'); void el.offsetWidth; el.classList.add('is-in'); }  // replay the line's entrance
+  el.setAttribute('lang', HTML_LANG[uiLang(m.lang)]);
   const sub = prefs.subs === 'off' ? '' : (prefs.subs === 'en' ? m.en : (m.roman || m.en));
   $('#agent-sub').textContent = sub || '';
 }
@@ -297,17 +530,16 @@ function renderCaller(fin, inter) {
   $('#caller-text').innerHTML = `${esc(fin)} <span class="interim">${esc(inter)}</span>`.trim() || '<span class="muted">…</span>';
 }
 
+const MIC_EN = {
+  idle: 'Tap to talk', listening: 'Listening — stops after 1.5 s of quiet', speaking: 'Speaking — tap to interrupt',
+  thinking: 'Processing', off: 'Call ended',
+};
 function setMic(state) {
   const m = $('#mic-btn');
   m.dataset.state = state;
-  const cap = {
-    idle: 'टैप करके बोलें · Tap to talk',
-    listening: 'बोलिए… · Listening — stops after 1.5 s of quiet',
-    speaking: 'बोल रहे हैं · Speaking — tap to interrupt',
-    thinking: 'समझ रहे हैं… · Processing',
-    off: 'कॉल ख़त्म · Call ended',
-  }[state];
-  $('#mic-caption').textContent = cap || '';
+  const cap = MIC_EN[state] ? `${t(S.lang, `mic_${state}`)} · ${MIC_EN[state]}` : '';  // v4-lang: the call's language
+  $('#mic-caption').textContent = cap;
+  $('#mic-caption').setAttribute('lang', HTML_LANG[S.lang]);
 }
 
 function onMic() {
@@ -332,6 +564,12 @@ async function listenTurn() {
     $('#helper').open = true;
     return;
   }
+  if (r.event === 'error' && r.error === 'lang_unsupported') {  // v4-lang: never fall back to another language
+    setMic('idle');
+    toast(`This browser cannot recognise ${langInfo(S.lang)?.en || S.lang} speech. Try Chrome or Edge, set SARVAM_API_KEY, or type in the helper box.`, true, 8000);
+    $('#helper').open = true;
+    return;
+  }
   if (r.event === 'error') {
     setMic('idle');
     const msg = {
@@ -350,6 +588,37 @@ async function listenTurn() {
   });
 }
 
+// The phone keypad: the same answers the real phone line takes (phone.keypad_text on the server), for a
+// noisy line or a caller who can't be understood. Names and the village still need speech.
+const KEY_HINT = {  // v4-lang: the first line comes in the call's language (i18n.js kp_*)
+  yes_no: '1 = yes, 2 = no',
+  days: 'number of days, then #',
+  start_date: 'day and month, then #: 1 4 1 2 # is 14 Dec',
+  job_card: 'job card digits, * between groups, # at the end',
+};
+
+function renderKeypad() {
+  const h = KEY_HINT[S.keypad] ? [t(S.lang, `kp_${S.keypad}`), KEY_HINT[S.keypad]]
+    : [t(S.lang, 'kp_speech'), 'this answer needs speech (names, village)'];
+  $('#keypad-hint').innerHTML = `${inLang(h[0], S.lang)} <small>${esc(h[1])}</small>`;
+  $('#keypad-buf').textContent = S.keys || '';
+  $('#keypad').dataset.kp = S.keypad || '';  // labels the keys that answer this question (yes / no / send)
+}
+
+function pressKey(k) {
+  if (S.ended || !S.callId || S.busy) return;
+  if (k === '#') { if (S.keys) sendKeys(S.keys); return; }
+  S.keys = (S.keys + k).slice(0, 30);
+  renderKeypad();
+  if (S.keypad === 'yes_no') sendKeys(S.keys);  // one key is the whole answer, as on the phone line
+}
+
+function sendKeys(keys) {
+  S.keys = '';
+  renderKeypad();
+  interruptAnd(() => { renderCaller(`⌨ ${keys}`, ''); sendTurn({ keys }); });
+}
+
 async function sendText(text) {
   if (S.ended || !S.callId) { toast('Start a call first.'); return; }
   interruptAnd(() => { renderCaller(text, ''); sendTurn({ transcript: text }); });
@@ -359,13 +628,15 @@ async function sendTurn(body) {
   if (S.busy || S.ended) return;
   S.busy = true;
   setMic('thinking');
-  if (body.transcript) logLine('caller', body.transcript);
+  if (body.keys) logLine('caller', `⌨ ${body.keys}`);
+  else if (body.transcript) logLine('caller', body.transcript);
   else if (body.event) logLine('caller', body.event === 'no_speech' ? '(silence)' : '(unclear audio)');
   let resp;
   try {
     resp = await api(`/api/calls/${S.callId}/turn`, { method: 'POST', body });
   } catch (e) {
     S.busy = false;
+    if (e.status === 404) { callLost(); return; }
     setMic('idle');
     toast(`Server error: ${e.message}`, true);
     return;
@@ -379,16 +650,36 @@ async function sendTurn(body) {
   }
 }
 
-async function switchLanguage() {
-  if (S.ended || !S.callId || S.busy) return;
-  const next = S.lang === 'hi' ? 'od' : 'hi';
+// The server no longer knows this call (it restarted mid-call): end it cleanly on screen
+// instead of leaving the mic stuck, and say what was kept.
+function callLost() {
+  if (S.ended) return;
+  S.ended = true;
+  S.busy = false;
+  clearInterval(S.timer);
+  if (S.listening) voice.abort();
+  voice.cancelSpeech();
+  voice.stopRecordingDiscard();
+  setMic('off');
+  $('#incall').hidden = true;
+  $('#aftercall').hidden = false;
+  $('#after-eyebrow').textContent = 'Call cut off';
+  $('#after-receipt').innerHTML = `<div class="empty-state">${inLang(t(S.lang, 'cut_off'), S.lang)} · The call was cut off because the server restarted.
+    ${S.rid ? `Receipt <b>${esc(S.rid)}</b> is saved: open Receipts to see it.` : 'Nothing from this call was saved.'}
+    Press <b>New call</b> to start again.</div>`;
+}
+
+// v4-lang: the helper picks the language from the menu under the language chip (the caller can also ask out loud).
+// It is never switched by guessing from what was heard.
+async function switchLanguage(next) {
+  if (S.ended || !S.callId || S.busy || !next || next === S.lang) return;
   interruptAnd(async () => {
     S.busy = true;
     try {
       const resp = await api(`/api/calls/${S.callId}/language`, { method: 'POST', body: { lang: next } });
       S.busy = false;
       await handle(resp);
-    } catch (e) { S.busy = false; toast(e.message, true); }
+    } catch (e) { S.busy = false; if (e.status === 404) callLost(); else toast(e.message, true); }
   });
 }
 
@@ -403,7 +694,7 @@ async function onPhoto(e) {
       S.busy = false;
       logLine('caller', '📷 job card photo');
       await handle(resp);
-    } catch (err) { S.busy = false; toast(`Photo upload failed: ${err.message}`, true); }
+    } catch (err) { S.busy = false; if (err.status === 404) callLost(); else toast(`Photo upload failed: ${err.message}`, true); }
   });
 }
 
@@ -425,7 +716,7 @@ async function hangup() {
   try {
     const resp = await api(`/api/calls/${S.callId}/hangup`, { method: 'POST' });
     await finishCall(resp);
-  } catch (e) { toast(e.message, true); }
+  } catch (e) { if (e.status === 404) callLost(); else toast(e.message, true); }
 }
 
 async function finishCall(resp) {
@@ -457,13 +748,11 @@ async function finishCall(resp) {
   if (resp.deleted) {
     $('#after-eyebrow').textContent = 'Call ended · nothing saved';
     after.innerHTML = `<div class="empty-state">${resp.agent?.some((m) => m.key === 'data_deleted')
-      ? 'सारा डेटा हटा दिया गया। All data for this caller was deleted.'
-      : 'कुछ भी सेव नहीं हुआ। Nothing was saved for this call.'}${resp.sms ? `<p class="small">SMS: ${esc(resp.sms.text)}</p>` : ''}</div>`;
+      ? `${inLang(t(S.lang, 'data_deleted'), S.lang)} All data for this caller was deleted.`
+      : `${inLang(t(S.lang, 'nothing_saved'), S.lang)} Nothing was saved for this call.`}${resp.sms ? `<p class="small">SMS: ${esc(resp.sms.text)}</p>` : ''}</div>`;
   } else if (rec) {
     $('#after-eyebrow').textContent = S.kind === 'checkin' ? 'Check-in call ended' : 'Call ended';
-    after.innerHTML = (resp.allowance?.url
-      ? `<div class="empty-state"><b>बेरोज़गारी भत्ते का आवेदन तैयार</b><br>Allowance request drafted — <a href="${esc(resp.allowance.url)}" target="_blank" rel="noopener">open PDF</a>. The union / block office contacts were given; no money was promised.</div>`
-      : '') + receiptHTML(rec, { live: false });
+    after.innerHTML = draftedHTML(resp) + receiptHTML(rec, { live: false });
     bindReceipt(after, rec);
   } else {
     $('#after-eyebrow').textContent = 'Call ended';
@@ -471,14 +760,92 @@ async function finishCall(resp) {
   }
 }
 
+function draftedHTML(resp) {
+  const docs = [];
+  if (S.drafted.allowance) docs.push([S.drafted.allowance, t(S.lang, 'allowance_app'), 'Allowance request']);
+  for (const [k, url] of Object.entries(S.drafted.letters)) docs.push([url, ...letterName(k, S.lang)]);
+  let html = '';
+  if (docs.length) {
+    html += `<div class="empty-state drafted"><b>${inLang(t(S.lang, 'drafted'), S.lang)} · Drafted in this call</b><ul>${docs.map(([u, local, en]) => `<li><a href="${esc(u)}" target="_blank" rel="noopener">${ic('doc')} ${inLang(local, S.lang)} · ${esc(en)}</a></li>`).join('')}</ul>
+      <p class="small">Drafts for the union to check before anything is sent. The union and block office contacts were given; no money was promised.</p></div>`;
+  }
+  if (resp.calls_stopped) html += `<div class="empty-state">${ic('bell-off')} The worker asked for no more calls. Nothing else changed: the receipt stays as it is.</div>`;
+  return html;
+}
+
+// ------------------------------------------------------------ the Act's clocks
+function timelineHTML(r, min = 3) {
+  const steps = r.steps || [];
+  if (steps.length < min) return '';
+  return `<ol class="steps" aria-label="Deadlines in the Act">${steps.map((st) => {
+    const en = (STEP_LABEL[st.key] || [st.key, st.key])[1];
+    const hi = STEP_LABEL[st.key] ? t(r.lang, `s_${st.key}`) : st.key;  // v4-lang: the receipt's language
+    const extra = st.key === 'grievance' && st.reg_no ? ` · ${esc(st.reg_no)}` : (st.estimated ? ' · est.' : '');
+    return `<li class="st st-${esc(st.state)}" title="${esc(st.law || '')}"><span class="st-dot" aria-hidden="true">${STEP_MARK[st.state] || ''}</span>
+      <b lang="${HTML_LANG[uiLang(r.lang)]}">${esc(hi)}</b><small>${esc(en)}</small><span class="st-date">${esc(fmtDateShort(st.date))}${extra}</span>
+      <span class="sr-only">${{ done: 'done', late: 'deadline missed', next: 'next', later: 'later' }[st.state] || ''}</span></li>`;
+  }).join('')}</ol>`;
+}
+
+function checkinButtons(r) {
+  if (r.calls_stopped) return '';
+  const today = S.today || S.config?.today || '';
+  const phoneOk = !!(S.config?.phone?.dial && r.channel === 'phone');  // the caller's own number, from the phone network
+  return Object.entries(r.checkins_open || {}).map(([which, iso]) => {
+    const jump = !!(S.config?.demo_tools && iso > today);
+    const tel = phoneOk ? `<button class="btn btn-ink" type="button" data-phonecall="${esc(which)}" data-rid="${esc(r.id)}"${jump ? ' data-jump="1"' : ''}
+      title="A real call to ${esc(r.phone)}${jump ? `, acting as if today were ${esc(fmtDateEn(iso))}` : ''}">${ic('phone')} Call their phone <small>${esc(CHECKIN_LABEL[which] || which)}</small></button>` : '';
+    return `<button class="btn btn-line" type="button" data-checkin="${esc(which)}" data-rid="${esc(r.id)}"${jump ? ' data-jump="1"' : ''}
+      title="${jump ? `Demo: the call acts as if today were ${esc(fmtDateEn(iso))}` : 'Simulate this check-in call now'}">${ic('phone')} ${esc(CHECKIN_LABEL[which] || which)} <small>${jump ? 'demo · ' : ''}${esc(fmtDateShort(iso))}</small></button>${tel}`;
+  }).join('');
+}
+
+function caseHTML(r) {
+  if (!(r.steps || []).length) return '';
+  const c = r.case || {};
+  const g = c.grievance || {};
+  const letters = r.urls?.letters || {};
+  const links = Object.keys(letters).map((k) => `<a class="btn btn-stamp" href="${esc(letters[k])}" target="_blank" rel="noopener">${ic('doc')} ${inLang(letterName(k, r.lang)[0], r.lang)} <small>${esc(letterName(k, r.lang)[1])}</small></a>`).join('');
+  const work = r.status === 'work_given';
+  const showForm = work || r.status === 'overdue' || g.filed_on;
+  const field = (label, name, value, type = 'date') => `<label>${label}<input class="input${type === 'date' ? ' mono' : ''}" type="${type}" name="${name}" value="${esc(value || '')}" data-was="${esc(value || '')}"${type === 'text' ? ' maxlength="40"' : ''}></label>`;
+  const form = showForm ? `<details class="case-form"><summary>${work ? 'Wage dates' : 'Complaint dates'} <small>for the helper · each change is a line in the record book</small></summary>
+    <form data-case="${esc(r.id)}">
+      ${work ? field('Muster roll closed on', 'muster_closed_on', c.wages?.muster_closed_on)
+    : field('Complaint submitted on', 'grievance_filed_on', g.filed_on) + (g.filed_on ? field('Registration no.', 'grievance_reg_no', g.reg_no, 'text') + field('Order on it', 'order_on', c.order?.on) : '')}
+      <button class="btn btn-ink btn-sm" type="submit">Save</button>
+      ${g.filed_on ? `<button class="btn btn-line btn-sm" type="button" data-letter="grievance" data-rid="${esc(r.id)}">Redraft complaint</button>` : ''}
+      ${c.order?.on ? `<button class="btn btn-line btn-sm" type="button" data-letter="appeal" data-rid="${esc(r.id)}">Draft appeal</button>` : ''}
+    </form></details>` : '';
+  const stopped = r.calls_stopped ? `<p class="calls-stopped">${ic('bell-off')} The worker asked for no more calls on this receipt.
+    <button class="btn btn-line btn-sm" type="button" data-allow="${esc(r.id)}">Worker asked to resume calls</button></p>` : '';
+  return `${stopped}${links ? `<div class="letters">${links}</div>` : ''}${form}`;
+}
+
+async function saveCase(form) {
+  const body = {};
+  form.querySelectorAll('input[name]').forEach((i) => {
+    const v = i.value.trim();
+    if (v === i.dataset.was) return;
+    if (!v && i.name === 'grievance_filed_on') return;  // a complaint date can be corrected, not removed
+    body[i.name] = v || null;
+  });
+  if (!Object.keys(body).length) { toast('Nothing changed.'); return; }
+  try {
+    await api(`/api/requests/${form.dataset.case}/case`, { method: 'PUT', body });
+    toast('Saved. The deadlines now run from these dates.');
+  } catch (err) { toast(err.message, true); }
+  loadDash();
+}
+
 // ------------------------------------------------------------ read-back panel
-const FIELD_META = [
-  ['names', '👤', 'Names · <span class="dv">नाम</span>'],
-  ['job_card', '🪪', 'Job card · <span class="dv">जॉब कार्ड</span>'],
-  ['village', '🏠', 'Village · <span class="dv">गाँव</span>'],
-  ['start_date', '📅', 'From · <span class="dv">किस तारीख़ से</span>'],
-  ['days', '⏳', 'Days · <span class="dv">कितने दिन</span>'],
-  ['phone', '📞', 'Phone · caller ID'],
+const FIELD_META = [  // v4-lang: [key, icon, English, the call-language label's key in i18n.js]
+  ['names', 'user', 'Names', 'f_names'],
+  ['job_card', 'card', 'Job card', 'f_job_card'],
+  ['village', 'home', 'Village', 'f_village'],
+  ['start_date', 'calendar', 'From', 'f_start'],
+  ['days', 'hourglass', 'Days', 'f_days'],
+  ['phone', 'phone', 'Phone · caller ID', null],
 ];
 
 function jobCardBoxes(groups) {
@@ -493,10 +860,10 @@ function fieldValue(key, f) {
     case 'names': return f.names?.length ? namesText(f.names) : null;
     case 'job_card':
       if (f.job_card) return jobCardBoxes(f.job_card_groups || []);
-      return f.job_card_photo ? '📷 फ़ोटो से जाँचा जाएगा<span class="rom">photo attached — to be checked</span>' : null;
+      return f.job_card_photo ? `${ic('camera')} ${inLang(t(S.lang, 'photo_check'), S.lang)}<span class="rom">photo attached — to be checked</span>` : null;
     case 'village': return f.village ? `${esc(f.village)}${f.village_roman && f.village_roman !== f.village ? `<span class="rom">${esc(f.village_roman)}</span>` : ''}` : null;
-    case 'start_date': return f.start_date ? `${esc(f.start_date_hi)}<span class="rom">${esc(f.start_date_en)}</span>` : null;
-    case 'days': return f.days ? `${f.days} दिन<span class="rom">${f.days} days</span>` : null;
+    case 'start_date': return f.start_date ? `${inLang(f.start_date_local || f.start_date_hi, S.lang)}<span class="rom">${esc(f.start_date_en)}</span>` : null;
+    case 'days': return f.days ? `${f.days} ${inLang(t(S.lang, 'days_unit'), S.lang)}<span class="rom">${f.days} days</span>` : null;
     case 'phone': return f.phone ? `<span class="mono">${esc(f.phone)}</span>` : null;
     default: return null;
   }
@@ -504,20 +871,59 @@ function fieldValue(key, f) {
 
 function renderFields(f, focus) {
   if (!f) return;
-  $('#rb-list').innerHTML = FIELD_META.map(([key, icon, label]) => {
+  $('#rb-list').innerHTML = FIELD_META.map(([key, icon, en, localKey]) => {
+    const label = localKey ? `${en} · <span class="dv" lang="${HTML_LANG[S.lang]}">${esc(t(S.lang, localKey))}</span>` : en;
     const val = fieldValue(key, f);
     const raw = JSON.stringify(f[key] ?? null) + (key === 'job_card' ? String(f.job_card_photo) : '');
     const isNew = val && S.lastFields[key] !== undefined && S.lastFields[key] !== raw;
     S.lastFields[key] = raw;
     const isFocus = focus === key || (focus === 'all' && key !== 'phone');
-    return `<div class="rb-row${isFocus ? ' is-focus' : ''}${isNew ? ' is-new' : ''}">
-      <span class="rb-icon" aria-hidden="true">${icon}</span>
-      <div><dt>${label}</dt>${val ? `<dd>${val}</dd>` : '<dd class="empty">abhi nahi · not yet</dd>'}</div></div>`;
+    return `<div class="rb-row${isFocus ? ' is-focus' : ''}${isNew ? ' is-new' : ''}" data-f="${key}">
+      <dt><span class="rb-icon" aria-hidden="true">${ic(icon)}</span>${label}</dt>${val ? `<dd>${val}</dd>` : '<dd class="empty">abhi nahi · not yet</dd>'}</div>`;
   }).join('');
 }
 
+// The steps of a request call, shown in the stage's call bar (a phone shows the state's name instead).
+const CALL_STEPS = [  // v4-lang: the small line under each step comes in the call's language (i18n.js steps)
+  ['Consent', ['CONSENT']],
+  ['Details', ['REQUEST', 'ASK', 'JOBCARD_PHOTO']],
+  ['Read-back', ['READBACK', 'WHICH_WRONG', 'FIELD_CONFIRM', 'ANYTHING_ELSE', 'PAUSE_OFFER']],
+  ['Receipt', ['SHARE', 'CALLBACK']],
+  ['Union copy', ['ENDED']],
+];
+
+function renderSteps(state) {
+  const ol = $('#callsteps');
+  if (!state) { ol.innerHTML = ''; S.step = 0; return; }
+  const i = CALL_STEPS.findIndex((st) => st[1].includes(state));
+  if (i >= 0 && !(state === 'ENDED' && !S.rid)) S.step = i;  // a delete question or an early hang-up keeps the step
+  const now = state === 'ENDED' && S.rid ? CALL_STEPS.length : (S.step || 0);
+  const local = t(S.lang, 'steps');
+  ol.innerHTML = CALL_STEPS.map(([en], k) => {
+    const cls = k < now ? 'is-done' : (k === now ? (state === 'CALLBACK' ? 'is-warn' : 'is-now') : '');
+    return `<li class="cs ${cls}"${k === now ? ' aria-current="step"' : ''}><span class="cs-dot">${k < now ? ic('check') : k + 1}</span>
+      <span class="cs-label"><b>${en}</b><small lang="${HTML_LANG[S.lang]}">${esc(local[k])}</small></span></li>`;
+  }).join('');
+}
+
+// A check-in call: the receipt it is about, with the Act's clocks as they move during the call.
+function renderCase(r) {
+  const box = $('#case-slot');
+  if (!r) { box.innerHTML = ''; return; }
+  const docs = Object.entries(r.urls?.letters || {}).map(([k, u]) => `<a class="btn btn-stamp btn-sm" href="${esc(u)}" target="_blank" rel="noopener">${ic('doc')} ${inLang(letterName(k, r.lang)[0], r.lang)} <small>${esc(letterName(k, r.lang)[1])}</small></a>`);
+  if (r.urls?.allowance_pdf) docs.unshift(`<a class="btn btn-stamp btn-sm" href="${esc(r.urls.allowance_pdf)}" target="_blank" rel="noopener">${ic('doc')} ${inLang(t(r.lang, 'allowance'), r.lang)} <small>Allowance request</small></a>`);
+  const color = STATUS[r.color] ? r.color : 'amber';
+  box.innerHTML = `<article class="case-card">
+    <div class="req-top"><span class="req-id">${esc(r.id)}</span><span class="pill pill-${color}">${inLang(t(r.lang, `st_${color}`), r.lang)} · ${STATUS[color].en}</span></div>
+    <p class="req-names">${namesText(r.names, false)} <small>${esc((r.names || []).map((n) => n.roman).join(', '))}</small></p>
+    <p class="case-due">${r.village ? `${esc(r.village)} · ` : ''}Work due <b>${esc(fmtDateEn(r.due_date))}</b></p>
+    ${timelineHTML(r, 2)}
+    ${docs.length ? `<div class="letters">${docs.join('')}</div>` : ''}
+  </article>`;
+}
+
 function renderSuggestions(list) {
-  $('#suggestions').innerHTML = list.map((s, i) => `<button type="button" data-i="${i}" lang="hi">${esc(s.text)}<small>${esc(s.en || '')}</small></button>`).join('')
+  $('#suggestions').innerHTML = list.map((s, i) => `<button type="button" data-i="${i}" lang="${HTML_LANG[S.lang]}" title="${esc(s.text)}">${esc(s.text)}<small lang="en">${esc(s.en || '')}</small></button>`).join('')
     || '<span class="muted small">Speak, or type below.</span>';
   $('#suggestions').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => sendText(list[Number(b.dataset.i)].text)));
 }
@@ -531,6 +937,8 @@ function logLine(who, text, sub) {
 
 // ------------------------------------------------------------ receipt
 function receiptHTML(r, { live }) {
+  const l = uiLang(r.lang);  // v4-lang: the receipt's own language, English next to it
+  const L = (key, vars) => inLang(t(l, key, vars), l);
   const color = r.color || 'amber';
   const now = new Date();
   const cp = partsOf(r.created_at) || { y: now.getFullYear(), mo: now.getMonth(), d: now.getDate(), h: '00', mi: '00' };
@@ -538,51 +946,84 @@ function receiptHTML(r, { live }) {
   const incomplete = r.display_status === 'incomplete';
   let due = '';
   if (r.display_status === 'work_given') {
-    due = `<div class="due is-green"><div class="due-count">✓</div><div class="due-text"><b>काम मिला</b> · work given${r.days_worked ? ` — ${r.days_worked} days logged` : ''}</div></div>`;
+    due = `<div class="due is-green"><div class="due-count">✓</div><div class="due-text"><b>${L('st_green')}</b> · work given${r.days_worked ? ` — ${r.days_worked} days logged` : ''}</div></div>`;
   } else if (r.display_status === 'overdue' && r.days_left >= 0) {
-    due = `<div class="due is-red"><div class="due-count">!</div><div class="due-text"><b>काम नहीं मिला</b> · no work at the due-date check-in.
+    due = `<div class="due is-red"><div class="due-count">!</div><div class="due-text"><b>${L('no_work')}</b> · no work at the due-date check-in.
       ${r.urls?.allowance_pdf ? `<a href="${esc(r.urls.allowance_pdf)}" target="_blank" rel="noopener">Allowance request PDF</a>` : ''}</div></div>`;
   } else if (!incomplete && r.due_date) {
     const total = Math.max(1, Math.round((parseISO(r.due_date) - new Date(cp.y, cp.mo, cp.d)) / 86400000));
     const left = r.days_left;
     const pct = Math.max(0, Math.min(100, ((total - Math.max(0, left)) / total) * 100));
     due = `<div class="due"><div class="due-count" style="color:var(--${left < 0 ? 'red' : 'ink'})">${Math.abs(left)}</div>
-      <div class="due-text">${left < 0 ? 'दिन देर · days overdue' : 'दिन बाकी · days left'}<br><b>${fmtDateHi(r.due_date)} तक काम</b> · work due by ${fmtDateEn(r.due_date)}
+      <div class="due-text">${left < 0 ? `${L('days_late')} · days overdue` : `${L('days_left')} · days left`}<br><b>${L('work_by', { d: fmtDateLocal(r.due_date, l) })}</b> · work due by ${fmtDateEn(r.due_date)}
       <div class="due-bar"><i style="width:${pct}%"></i></div></div></div>`;
   }
   const pdf = r.urls?.application_pdf;
   const png = r.urls?.application_png;
-  const time = `${cp.h}:${cp.mi}`;
-  const wa = pdf ? `<div class="wa"><a class="wa-bubble" href="${esc(pdf)}" target="_blank" rel="noopener">
-      ${png ? `<img class="wa-thumb" src="${esc(png)}" alt="Application PDF preview">` : ''}
-      <div class="wa-file"><span class="wa-pdf">PDF</span><div><div class="wa-name">${esc(r.id)}-aavedan.pdf</div><div class="wa-sub">1 page · PDF · आवेदन</div></div></div>
-      <div class="wa-time">${time}<span class="ticks">✓✓</span></div></a></div>` : '';
-  const audio = (r.urls?.audio || []).map((u) => `<audio controls preload="none" src="${esc(u)}"></audio>`).join('');
-  return `<article class="receipt" data-rid="${esc(r.id)}">
-    <div class="stamp-mark">${incomplete ? 'अधूरी' : 'दर्ज'}<strong>${esc(r.id)}</strong>${stampDate}</div>
-    <div class="receipt-head"><div><div class="receipt-kicker">Receipt · <span class="dv">रसीद</span> ${r.sample ? '<span class="tag">sample</span>' : ''}</div>
-      <h3 class="receipt-title">${incomplete ? 'अधूरी माँग' : 'काम की माँग दर्ज'}</h3></div>
-      <span class="pill pill-${color}">${STATUS[color].hi} · ${STATUS[color].en}</span></div>
-    <div class="receipt-id" style="margin-top:10px">${esc(r.id)}</div>
-    <p class="receipt-meta">दर्ज · Recorded ${fmtDT(r.created_at)} IST · <span class="mono">${esc(r.phone || '')}</span></p>
-    <dl class="receipt-rows">
-      <dt>नाम · Names</dt><dd>${namesText(r.names, false)}</dd>
-      <dt>गाँव · Village</dt><dd>${esc(r.village || '—')}</dd>
-      <dt>से · From</dt><dd>${r.start_date ? `${fmtDateHi(r.start_date)} · ${fmtDateEn(r.start_date)}` : '—'}</dd>
-      <dt>दिन · Days</dt><dd>${r.days ?? '—'}</dd>
-      <dt>जॉब कार्ड</dt><dd class="mono">${esc(r.job_card || (r.job_card_photo ? 'photo — to check' : '—'))}</dd>
-    </dl>
-    ${due}${wa}
-    ${incomplete ? `<p class="union-line">${r.callback_requested ? '📞 Union volunteer callback requested.' : 'No callback requested.'}</p>` : ''}
-    <div class="receipt-actions">
-      ${pdf ? `<button class="btn btn-ink btn-sm" type="button" data-act="share">Share PDF</button>
-      <a class="btn btn-line btn-sm" href="${esc(pdf)}" download>Download</a>
-      <label class="btn btn-stamp btn-sm">📷 Stamped copy<input type="file" accept="image/*" capture="environment" hidden data-act="stamped"></label>` : ''}
+  const doc = pdf ? `<a class="doc" href="${esc(pdf)}" target="_blank" rel="noopener">
+      ${png ? `<img class="doc-thumb" src="${esc(png)}" alt="Application PDF preview">` : ''}
+      <span class="doc-file">${ic('doc')}<span><b>${esc(r.id)}-aavedan.pdf</b><small>${L('application')} · application · 1 page · ${cp.h}:${cp.mi}</small></span></span></a>` : '';
+  const seal = sealHTML(r);
+  return `<article class="receipt${live ? ' is-live' : ''}" data-rid="${esc(r.id)}">
+    <div class="stamp-mark">${L(incomplete ? 'stamp_incomplete' : 'stamp_done')}<strong>${esc(r.id)}</strong>${stampDate}</div>
+    <div class="receipt-head"><div><div class="receipt-kicker">Receipt · <span class="dv" lang="${HTML_LANG[l]}">${esc(t(l, 'receipt'))}</span> ${r.sample ? '<span class="tag">sample</span>' : ''}</div>
+      <h3 class="receipt-title">${L(incomplete ? 'title_incomplete' : 'title_done')}</h3></div>
+      <span class="pill pill-${color}">${L(`st_${color}`)} · ${STATUS[color].en}</span></div>
+    <div class="receipt-body">
+      <div class="receipt-main">
+        <div class="receipt-id">${esc(r.id)}</div>
+        <p class="receipt-meta">${L('recorded')} · Recorded ${fmtDT(r.created_at)} IST · <span class="mono">${esc(r.phone || '')}</span></p>
+        <dl class="receipt-rows">
+          <dt>${L('f_names')} · Names</dt><dd lang="${HTML_LANG[l]}">${namesText(r.names, false)}</dd>
+          <dt>${L('f_village')} · Village</dt><dd lang="${HTML_LANG[l]}">${esc(r.village || '—')}</dd>
+          <dt>${L('r_from')} · From</dt><dd>${r.start_date ? `${inLang(fmtDateLocal(r.start_date, l), l)} · ${fmtDateEn(r.start_date)}` : '—'}</dd>
+          <dt>${L('r_days')} · Days</dt><dd>${r.days ?? '—'}</dd>
+          <dt>${L('f_job_card')} · Job card</dt><dd class="mono">${esc(r.job_card || (r.job_card_photo ? 'photo — to check' : '—'))}</dd>
+        </dl>
+        ${due}
+      </div>
+      ${seal || doc ? `<div class="receipt-side">${seal}${doc}</div>` : ''}
+      <div class="receipt-foot">
+        ${live ? '' : timelineHTML(r, 2)}
+        ${incomplete ? `<p class="union-line">${r.callback_requested ? `${ic('phone')} Union volunteer callback requested.` : 'No callback requested.'}</p>` : ''}
+        ${pdf ? `<div class="receipt-actions">
+          <button class="btn btn-ink btn-sm" type="button" data-act="share">${ic('share')} Share PDF</button>
+          <a class="btn btn-line btn-sm" href="${esc(pdf)}" download>${ic('download')} Download</a>
+          <label class="btn btn-stamp btn-sm">${ic('camera')} Stamped copy<input type="file" accept="image/*" capture="environment" hidden data-act="stamped"></label>
+        </div>` : ''}
+        ${r.urls?.stamped_photo ? `<div class="stamped-ok"><img src="${esc(r.urls.stamped_photo)}" alt="">✓ ${L('stamped_saved')} · stamped copy saved</div>` : ''}
+        ${incomplete ? '' : `<p class="union-line">${r.shared_with_union ? `${ic('send')} Copy shared with the workers’ union.` : (live ? 'Union copy: waiting for your answer…' : 'Union copy: not shared.')}</p>`}
+        ${recsHTML(r.urls?.audio)}
+      </div>
     </div>
-    ${r.urls?.stamped_photo ? `<div class="stamped-ok"><img src="${esc(r.urls.stamped_photo)}" alt="">✓ पंचायत की मोहर वाली कॉपी सेव · stamped copy saved</div>` : ''}
-    ${incomplete ? '' : `<p class="union-line">${r.shared_with_union ? '📤 Copy shared with the workers’ union.' : (live ? 'Union copy: waiting for your answer…' : 'Union copy: not shared.')}</p>`}
-    ${audio ? `<div class="audio-row">${audio}</div>` : ''}
   </article>`;
+}
+
+// Call recordings, folded away (the browser's audio player is big and grey).
+function recsHTML(urls) {
+  if (!urls || !urls.length) return '';
+  return `<details class="recs"><summary>${ic('play')} Call recording · ${urls.length} part${urls.length === 1 ? '' : 's'}</summary>
+    ${urls.map((u) => `<audio controls preload="none" src="${esc(u)}"></audio>`).join('')}</details>`;
+}
+
+// A receipt from a call has a line in the record book: show its QR code and fingerprint.
+function sealHTML(r) {
+  const s = r.seal;
+  if (!s) return '';
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+  const hint = (!S.config?.public_url && local)
+    ? '<p class="seal-hint">Phones cannot open “localhost”. Add a public address in Settings so the QR code opens on any phone.</p>' : '';
+  const bad = s.details_ok === false;
+  const L = (key) => inLang(t(r.lang, key), r.lang);  // v4-lang
+  return `<div class="seal${bad ? ' is-bad' : ''}">
+    <a class="seal-qr" href="${esc(s.path)}" target="_blank" rel="noopener" aria-label="Check ${esc(r.id)}"><img src="${esc(s.qr)}" alt="QR code to check ${esc(r.id)}" width="112" height="112"></a>
+    <div class="seal-text">
+      <div class="seal-title">${bad ? `${ic('alert')} ${L('seal_bad')} · Changed after it was made` : `${ic('lock')} ${L('seal_ok')} · Anyone can check this receipt`}</div>
+      <div class="seal-code mono">${esc(s.code)}</div>
+      <div class="seal-sub">${L('fingerprint')} · SHA-256 fingerprint · line ${esc(String(s.line))} of the record book</div>
+      <a class="seal-link" href="${esc(s.path)}" target="_blank" rel="noopener">${L('check_now')} · Check now ${ic('link')}</a>
+      ${hint}
+    </div></div>`;
 }
 
 function bindReceipt(root, r) {
@@ -609,7 +1050,7 @@ async function sharePdf(r) {
     const blob = await (await fetch(url)).blob();
     const file = new File([blob], `${r.id}-aavedan.pdf`, { type: 'application/pdf' });
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      await navigator.share({ files: [file], title: `काम की रसीद ${r.id}`, text: `काम की माँग — रसीद नंबर ${r.id}` });
+      await navigator.share({ files: [file], title: `${t(r.lang, 'brand')} ${r.id}`, text: t(r.lang, 'share_text', { id: r.id }) });
       return;
     }
   } catch (e) {
@@ -620,18 +1061,60 @@ async function sharePdf(r) {
 
 // ------------------------------------------------------------ dashboard
 async function loadDash() {
+  phoneBox();
   let data;
   try { data = await api('/api/requests'); } catch (e) { toast(e.message, true); return; }
   const reqs = data.requests;
+  S.today = data.today;
   const counts = { green: 0, amber: 0, red: 0, grey: 0 };
   reqs.forEach((r) => { counts[r.color] = (counts[r.color] || 0) + 1; });
-  $('#totals').innerHTML = ['amber', 'red', 'green', 'grey'].map((c) => `<span class="pill pill-${c}">${counts[c]} ${STATUS[c].en}</span>`).join('');
+  $('#totals').innerHTML = ['amber', 'red', 'green', 'grey'].map((c) => `<span class="kpi kpi-${c}"><b>${counts[c]}</b> ${STATUS[c].en}<small>${STATUS[c].hi}</small></span>`).join('');
+  const b = data.book || {};
+  $('#book-line').innerHTML = !b.lines ? `${ic('book')} Record book: empty. Receipts from calls get a line here.`
+    : (b.ok ? `<span class="bl-head">${ic('book')} <span>Record book · <span class="dv">रिकॉर्ड बुक</span></span></span>
+        <span class="bl-ok">${ic('check')} <b>${b.lines}</b> line${b.lines === 1 ? '' : 's'}, all linked</span>
+        <span class="bl-fp">Last fingerprint <span class="mono">${esc(b.head)}</span></span>
+        <a href="/api/book" download="kaam-ki-rasid-record-book.json">${ic('download')} Download</a>`
+      : `<span class="flag-bad">${ic('alert')} Record book changed at line ${esc(String(b.broken_at))}: every receipt from there on will show red.</span>`);
   $('#village-table').innerHTML = data.villages.length ? `<table class="vtable"><thead><tr><th>Village</th><th>Total</th><th>Waiting</th><th>Overdue</th><th>Given</th></tr></thead><tbody>
     ${data.villages.map((v) => `<tr><td>${esc(v.village)}${v.village_roman && v.village_roman !== v.village ? `<small>${esc(v.village_roman)}</small>` : ''}</td>
       <td class="n">${v.total}</td><td class="n">${v.waiting || 0}</td><td class="n ${v.overdue ? 'red' : ''}">${v.overdue || 0}</td><td class="n green">${v.work_given || 0}</td></tr>`).join('')}
     </tbody></table>` : '<div class="empty-state">No requests yet.</div>';
   $('#req-list').innerHTML = reqs.length ? reqs.map(reqCard).join('') : '<div class="empty-state">No receipts yet — make a call.</div>';
-  $('#req-list').querySelectorAll('[data-checkin]').forEach((b) => b.addEventListener('click', () => startCall({ kind: 'checkin', requestId: b.dataset.rid, which: b.dataset.checkin })));
+  $('#req-list').querySelectorAll('[data-checkin]').forEach((b) => b.addEventListener('click', () => startCall({ kind: 'checkin', requestId: b.dataset.rid, which: b.dataset.checkin, jump: !!b.dataset.jump })));
+  $('#req-list').querySelectorAll('[data-phonecall]').forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true;
+    try {
+      const out = await api(`/api/requests/${b.dataset.rid}/phone-call`, { method: 'POST', body: { which: b.dataset.phonecall, jump: !!b.dataset.jump } });
+      toast(`Calling ${out.to}${out.demo_date ? ` · demo date ${fmtDateEn(out.demo_date)}` : ''}. The call shows up above.`);
+      pollPhone();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err) { toast(err.message, true); b.disabled = false; }
+  }));
+  $('#req-list').querySelectorAll('form[data-case]').forEach((f) => f.addEventListener('submit', (e) => { e.preventDefault(); saveCase(f); }));
+  $('#req-list').querySelectorAll('[data-letter]').forEach((b) => b.addEventListener('click', async () => {
+    try {
+      const rec = await api(`/api/requests/${b.dataset.rid}/letters/${b.dataset.letter}`, { method: 'POST' });
+      const url = rec.urls?.letters?.[b.dataset.letter];
+      toast('Drafted. Open it from the letters row.');
+      if (url) window.open(url, '_blank', 'noopener');
+    } catch (err) { toast(err.message, true); }
+    loadDash();
+  }));
+  $('#req-list').querySelectorAll('[data-allow]').forEach((b) => b.addEventListener('click', async () => {
+    try {
+      await api(`/api/requests/${b.dataset.allow}/case`, { method: 'PUT', body: { calls_stopped: false } });
+      toast('Check-in calls are on again for this receipt.');
+    } catch (err) { toast(err.message, true); }
+    loadDash();
+  }));
+  $('#req-list').querySelectorAll('[data-tamper]').forEach((b) => b.addEventListener('click', async () => {
+    try {
+      const rec = await api(`/api/requests/${b.dataset.tamper}/tamper`, { method: 'POST' });
+      toast(rec.seal?.demo_changed ? 'Dates moved two days later in the database. The check page now shows red.' : 'Put back. The check page is green again.');
+    } catch (err) { toast(err.message, true); }
+    loadDash();
+  }));
   $('#req-list').querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
     if (!window.confirm(`Delete ${b.dataset.del} and its recording?`)) return;
     await api(`/api/requests/${b.dataset.del}`, { method: 'DELETE' });
@@ -649,30 +1132,125 @@ function reqCard(r) {
   else if (r.color === 'red' && left >= 0) tail = ' · no work (check-in)';
   else if (left != null) tail = left < 0 ? ` · ${-left}d late` : ` · ${left}d left`;
   const dueTxt = r.due_date ? `${fmtDateEn(r.due_date)}${tail}` : '—';
-  const checkin = (which, iso, label) => `<button class="btn btn-line" type="button" data-checkin="${which}" data-rid="${esc(r.id)}">📞 ${label} <small>${iso ? fmtDateEn(iso) : ''}</small></button>`;
+  const tampered = !!(r.seal && r.seal.details_ok === false);
+  const checkins = incomplete ? '' : checkinButtons(r);
+  const proof = [
+    r.urls.application_pdf ? `<a class="btn btn-line" href="${esc(r.urls.application_pdf)}" target="_blank" rel="noopener">${ic('doc')} ${inLang(t(r.lang, 'application'), r.lang)} PDF</a>` : '',
+    r.urls.allowance_pdf ? `<a class="btn btn-stamp" href="${esc(r.urls.allowance_pdf)}" target="_blank" rel="noopener">${ic('doc')} ${inLang(t(r.lang, 'allowance'), r.lang)} PDF</a>` : '',
+    r.seal ? `<a class="btn btn-line" href="${esc(r.seal.path)}" target="_blank" rel="noopener">${ic('shield')} Check</a>` : '',
+    r.seal && S.config?.demo_tools ? `<button class="btn btn-line" type="button" data-tamper="${esc(r.id)}">${r.seal.demo_changed ? `${ic('undo')} Undo the change` : `${ic('flask')} Simulate tampering`}</button>` : '',
+  ].join('');
   return `<article class="req ${r.color}">
-    <div class="req-top"><span class="req-id">${esc(r.id)}</span><span class="pill pill-${r.color}">${STATUS[r.color].hi} · ${STATUS[r.color].en}</span>
-      ${r.sample ? '<span class="tag">sample</span>' : ''}${r.extractor === 'llm' ? '<span class="tag">LLM</span>' : ''}</div>
-    <p class="req-names">${namesText(r.names, false)} <small>${esc(r.names.map((n) => n.roman).join(', '))}</small></p>
+    <div class="req-top"><span class="req-id">${esc(r.id)}</span><span class="pill pill-${r.color}">${inLang(t(r.lang, `st_${r.color}`), r.lang)} · ${STATUS[r.color].en}</span>
+      ${r.sample ? '<span class="tag">sample</span>' : ''}${r.channel === 'phone' ? '<span class="tag">☎ phone line</span>' : ''}${r.extractor === 'llm' ? '<span class="tag">LLM</span>' : ''}
+      <button class="req-del" type="button" data-del="${esc(r.id)}" aria-label="Delete ${esc(r.id)}" title="Delete this receipt">${ic('trash')}</button></div>
+    ${tampered ? `<p class="req-tampered">${ic('alert')} Changed after it was made: the check page shows red.</p>` : ''}
+    <p class="req-names"><span lang="${HTML_LANG[uiLang(r.lang)]}">${namesText(r.names, false)}</span> <small>${esc(r.names.map((n) => n.roman).join(', '))}</small></p>
     <dl class="req-meta">
       <div><dt>Village</dt><dd>${esc(r.village || '—')}</dd></div>
-      <div><dt>From · days</dt><dd>${r.start_date ? fmtDateHi(r.start_date) : '—'} · ${r.days ?? '—'}</dd></div>
+      <div><dt>From · days</dt><dd>${r.start_date ? inLang(fmtDateLocal(r.start_date, r.lang), r.lang) : '—'} · ${r.days ?? '—'}</dd></div>
       <div><dt>Work due</dt><dd>${esc(dueTxt)}</dd></div>
     </dl>
     <div class="req-flags">
-      <span>📞 <span class="mono">${esc(r.phone || '')}</span></span>
-      ${r.shared_with_union ? '<span>📤 union copy</span>' : ''}${r.urls.stamped_photo ? '<span>🟥 stamped</span>' : ''}
-      ${r.days_worked ? `<span>✔ ${r.days_worked} days worked</span>` : ''}${r.callback_requested ? '<span>☎ callback requested</span>' : ''}
-      ${r.incomplete_reason ? `<span>⚠ stopped at: ${esc(r.incomplete_reason)}</span>` : ''}
+      <span>${ic('phone')} <span class="mono">${esc(r.phone || '')}</span></span>
+      ${r.shared_with_union ? `<span>${ic('send')} union copy</span>` : ''}${r.urls.stamped_photo ? `<span>${ic('check')} stamped copy</span>` : ''}
+      ${r.days_worked ? `<span>${ic('check')} ${r.days_worked} days worked</span>` : ''}${r.callback_requested ? `<span>${ic('phone')} callback requested</span>` : ''}
+      ${r.incomplete_reason ? `<span>${ic('alert')} stopped at: ${esc(r.incomplete_reason)}</span>` : ''}
+      ${r.seal && !tampered ? `<span>${ic('lock')} sealed · line ${esc(String(r.seal.line))}</span>` : ''}
+      ${r.calls_stopped ? `<span>${ic('bell-off')} no more calls</span>` : ''}
     </div>
-    <div class="req-actions">
-      ${incomplete ? '' : checkin('before', r.checkin_before, '5 days before') + checkin('due', r.checkin_due, 'Due date')}
-      ${r.urls.application_pdf ? `<a class="btn btn-line" href="${esc(r.urls.application_pdf)}" target="_blank" rel="noopener">आवेदन PDF</a>` : ''}
-      ${r.urls.allowance_pdf ? `<a class="btn btn-stamp" href="${esc(r.urls.allowance_pdf)}" target="_blank" rel="noopener">भत्ता PDF</a>` : ''}
-      <button class="btn btn-line" type="button" data-del="${esc(r.id)}" aria-label="Delete ${esc(r.id)}">🗑</button>
-    </div>
-    ${(r.urls.audio || []).map((u) => `<audio controls preload="none" src="${esc(u)}"></audio>`).join('')}
+    ${timelineHTML(r)}
+    ${checkins ? `<div class="req-group"><span class="req-group-label">Check-in calls</span><div class="req-actions">${checkins}</div></div>` : ''}
+    ${proof ? `<div class="req-group"><span class="req-group-label">Proof</span><div class="req-actions">${proof}</div></div>` : ''}
+    ${incomplete ? '' : caseHTML(r)}
+    ${recsHTML(r.urls.audio)}
   </article>`;
+}
+
+// ------------------------------------------------------------ the phone line (real calls through Twilio, see phone.py)
+const OUTCOME = { busy: 'busy', 'no-answer': 'not picked up', failed: 'could not connect', canceled: 'cancelled', 'hung up': 'caller hung up' };
+let phoneTimer = null;
+let phoneSeen = null;
+const phoneDone = new Set();
+
+function phoneBox() {
+  const p = S.config?.phone || {};
+  $('#phone-box').hidden = !p.on;
+  if (!p.on) return;
+  // v4-lang: the languages the phone line can run here (Odia needs Sarvam), from /api/config
+  const langs = (S.config.languages || []).filter((l) => l.phone);
+  const bits = [p.number ? `Callers dial <b class="mono">${esc(p.number)}</b>` : 'Calls come in',
+    `${langs.length > 1 ? 'Callers pick ' : ''}${langs.map((l) => esc(l.en)).join(', ') || 'Hindi'} by voice or keypad`];
+  if (p.odia) bits.push('Odia through Sarvam');
+  bits.push(p.record ? 'calls recorded after consent' : 'no call recording');
+  $('#phone-line').innerHTML = bits.join(' · ');
+  $('#dial-form').hidden = !p.dial;
+  const sel = $('#dial-lang');
+  const was = sel.value;
+  sel.innerHTML = (S.config.languages || []).map((l) => `<option value="${esc(l.code)}"${l.phone ? '' : ' disabled'}>${esc(l.label)} · ${esc(l.en)}</option>`).join('');
+  sel.value = langs.some((l) => l.code === was) ? was : (langs[0]?.code || 'hi');
+}
+
+function phoneWatch(on) {
+  clearInterval(phoneTimer);
+  phoneTimer = null;
+  if (!on || !S.config?.phone?.on) return;
+  pollPhone();
+  phoneTimer = setInterval(() => { if (!document.hidden) pollPhone(); }, 2000);
+}
+
+async function pollPhone() {
+  let data;
+  try { data = await api('/api/phone/live'); } catch (e) { return; }
+  const calls = data.calls || [];
+  const key = JSON.stringify(calls);
+  if (key === phoneSeen) return;
+  const first = phoneSeen === null;
+  phoneSeen = key;
+  $('#phone-live').innerHTML = calls.map(liveCallHTML).join('');
+  $('#phone-live').querySelectorAll('.live-words').forEach((ol) => { ol.scrollTop = ol.scrollHeight; });
+  // a call just made its receipt, or ended: refresh the receipts below (not on the first look)
+  const marks = calls.filter((c) => c.saved || c.ended).map((c) => `${c.id}:${c.saved}:${c.ended}`);
+  const fresh = marks.filter((m) => !phoneDone.has(m));
+  fresh.forEach((m) => phoneDone.add(m));
+  if (fresh.length && !first) loadDash();
+}
+
+function liveCallHTML(c) {
+  const dir = c.direction === 'out' ? `${ic('out')} The app called` : `${ic('in')} Incoming call`;
+  const what = c.kind === 'checkin' ? `check-in · ${CHECKIN_LABEL[c.which] || c.which}` : 'work request';
+  const status = c.ended ? (OUTCOME[c.outcome] || 'ended') : (c.answered ? (STATE_LABEL[c.state] || c.state) : 'ringing…');
+  const time = (partsOf(c.started) || {});
+  const words = (c.transcript || []).map((x) => `<li class="lw-${x.who === 'agent' ? 'agent' : 'caller'}">${esc(x.text)}${x.en && x.en !== x.text ? `<small>${esc(x.en)}</small>` : ''}</li>`).join('');
+  const f = c.fields;
+  const facts = f ? [
+    f.names?.length ? `${ic('user')} ${esc(f.names.map((n) => n.name).join(', '))}` : '',
+    f.job_card ? `${ic('card')} <span class="mono">${esc(f.job_card)}</span>` : '',
+    f.village ? `${ic('home')} ${esc(f.village)}` : '',
+    f.start_date_en ? `${ic('calendar')} ${esc(f.start_date_en)}` : '',
+    f.days ? `${ic('hourglass')} ${esc(String(f.days))} days` : '',
+  ].filter(Boolean).map((x) => `<span>${x}</span>`) : [];
+  const receipt = c.request_id ? `<p class="live-receipt">${ic('receipt')} ${c.kind === 'checkin' ? 'About receipt' : 'Receipt made'}: <b class="mono">${esc(c.request_id)}</b> · see it below</p>` : '';
+  return `<article class="live-call${c.ended ? ' is-ended' : ''}">
+    <div class="live-top"><b>${dir}</b><span class="mono">${esc(c.phone)}</span>
+      <small>${esc(what)} · ${inLang(langLabel(c.lang), c.lang)}${time.h ? ` · ${time.h}:${time.mi}` : ''}</small>
+      <span class="live-state${c.ended ? '' : ' is-live'}">${esc(status)}</span></div>
+    ${facts.length ? `<p class="live-facts">${facts.join('')}</p>` : ''}
+    ${words ? `<ol class="live-words">${words}</ol>` : (c.ended && !c.saved ? '<p class="muted">Nothing was saved from this call.</p>' : '')}
+    ${receipt}
+  </article>`;
+}
+
+async function dialWorker(e) {
+  e.preventDefault();
+  const btn = $('#dial-form button[type="submit"]');
+  btn.disabled = true;
+  try {
+    const out = await api('/api/phone/call', { method: 'POST', body: { phone: $('#dial-number').value.trim(), lang: $('#dial-lang').value } });
+    toast(`Calling ${out.to}. The call shows up here.`);
+    pollPhone();
+  } catch (err) { toast(err.message, true); }
+  btn.disabled = false;
 }
 
 // ------------------------------------------------------------ settings
@@ -686,22 +1264,43 @@ async function loadSettings() {
   const [cfg, s] = await Promise.all([api('/api/config'), api('/api/settings')]);
   S.config = cfg;
   $('#status-grid').innerHTML = `
-    <div class="status"><small>Voice in &amp; out</small><b>${cfg.voice === 'sarvam' ? 'Sarvam AI' : 'Browser'}</b><small>${cfg.voice === 'sarvam' ? 'saaras STT · bulbul TTS' : 'Chrome hi-IN / or-IN · no key needed'}</small></div>
+    <div class="status"><small>Voice in &amp; out</small><b>${cfg.voice === 'sarvam' ? 'Sarvam AI' : 'Browser'}</b><small>${cfg.voice === 'sarvam' ? 'saaras STT · bulbul TTS' : 'Chrome hi-IN · or-IN · te-IN · kn-IN · no key needed'}</small></div>
     <div class="status"><small>Field extraction</small><b>${cfg.extractor === 'rules' ? 'Rules' : 'LLM'}</b><small>${cfg.extractor === 'rules' ? 'set SARVAM_API_KEY or LLM_API_KEY for an LLM' : esc(cfg.extractor) + ' + rule validation'}</small></div>
     <div class="status"><small>Today</small><b class="mono">${esc(cfg.today)}</b><small>${cfg.demo_today ? 'DEMO_TODAY is set' : 'Asia/Kolkata'}</small></div>
-    <div class="status"><small>Data</small><b>On this server</b><small>SQLite + files in the Docker volume</small></div>`;
+    <div class="status"><small>Data</small><b>On this server</b><small>SQLite + files in the Docker volume</small></div>
+    <div class="status"><small>Phone line</small><b>${cfg.phone?.on ? 'Twilio' : 'Off'}</b><small>${cfg.phone?.on ? `${cfg.phone.number ? esc(cfg.phone.number) + ' · ' : ''}${cfg.phone.dial ? 'calls in and out' : 'calls in only'}${cfg.phone.odia ? ' · Odia via Sarvam' : ''}` : 'set the TWILIO_ values in .env (README)'}</small></div>
+    <div class="status"><small>QR codes open</small><b class="mono">${esc((cfg.public_url || location.origin).replace(/^https?:\/\//, ''))}</b><small>${cfg.public_url ? 'public address' : 'this browser\'s address'}${cfg.demo_tools ? ' · tamper demo on' : ''}</small></div>`;
   fillSettings(s);
   applyPrefsToForm();
 }
 
+function fillAuthBox() {
+  const on = S.config.auth;
+  $('#auth-note').textContent = on
+    ? 'Signed in. Helpers sign in with the PIN set in HELPER_PIN.'
+    : 'No helper PIN is set, so anyone who opens this page can see the receipts. Set HELPER_PIN in .env before real use.';
+  $('#logout').hidden = !on;
+  $('#logout').onclick = async () => { await api('/api/logout', { method: 'POST' }); location.reload(); };
+}
+
 function fillSettings(s) {
+  fillAuthBox();
   $('#s-caller').value = s.caller_id || '';
+  const states = S.config?.states || ['Bihar', 'Jharkhand', 'Odisha'];  // v4-lang: six states in 1.4.0
+  $('#s-state').innerHTML = states.map((x) => `<option>${esc(x)}</option>`).join('');
   $('#s-state').value = s.default_state || 'Bihar';
   $('#s-helpline').value = s.helpline || '';
   $('#s-union-name').value = s.union?.name || '';
   $('#s-union-phone').value = s.union?.phone || '';
   $('#s-block-name').value = s.block_office?.name || '';
   $('#s-block-phone').value = s.block_office?.phone || '';
+  $('#s-public').value = s.public_url || '';
+  const rates = s.wage_rates || {};
+  const hols = s.holidays || {};
+  $('#clock-editor').innerHTML = Object.keys(s.pause_windows || rates).map((state) => `<div class="clock-row">
+    <b>${esc(state)}</b>
+    <label>₹ a day <input class="input mono" type="number" min="1" max="5000" step="0.5" data-rate="${esc(state)}" value="${esc(rates[state] ?? '')}"></label>
+    <label>Holidays <input class="input mono" data-hol="${esc(state)}" value="${esc((hols[state] || []).join(', '))}" placeholder="01-26, 08-15, 2027-03-14"></label></div>`).join('');
   const pw = s.pause_windows || {};
   $('#pause-editor').innerHTML = Object.keys(pw).map((state) => `<div class="pause-state" data-state="${esc(state)}"><h4>${esc(state)}</h4>
     ${pw[state].map((w) => pauseRow(w)).join('')}
@@ -740,12 +1339,16 @@ async function saveSettings(e) {
     helpline: $('#s-helpline').value.trim(),
     union: { name: $('#s-union-name').value.trim(), phone: $('#s-union-phone').value.trim() },
     block_office: { name: $('#s-block-name').value.trim(), phone: $('#s-block-phone').value.trim() },
+    public_url: $('#s-public').value.trim(),
     pause_windows: pause,
+    wage_rates: Object.fromEntries([...document.querySelectorAll('[data-rate]')].filter((i) => i.value.trim())
+      .map((i) => [i.dataset.rate, Number(i.value)])),
+    holidays: Object.fromEntries([...document.querySelectorAll('[data-hol]')]
+      .map((i) => [i.dataset.hol, i.value.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean)])),
   };
   try {
     const s = await api('/api/settings', { method: 'PUT', body });
-    S.config.settings = s;
-    $('#caller-id').value = s.caller_id || '';
+    S.config = await api('/api/config');  // e.g. the address QR codes now open
     $('#save-note').textContent = 'Saved.';
   } catch (err) {
     $('#save-note').textContent = '';
@@ -753,4 +1356,34 @@ async function saveSettings(e) {
   }
 }
 
+// ------------------------------------------------------------ the stage's keypad phone
+// Its screen repeats the call bar, the mic caption and the keypad (the call screen stays the one source of truth).
+function mirror(from, to, html = false) {
+  const a = $(from);
+  const b = $(to);
+  if (!a || !b) return;
+  const copy = () => { if (html) b.innerHTML = a.innerHTML; else b.textContent = a.textContent; };
+  new MutationObserver(copy).observe(a, { childList: true, characterData: true, subtree: true });
+  copy();
+}
+
+function bindHandset() {
+  mirror('#call-timer', '#hs-timer');
+  mirror('#call-timer', '#hs-timer-end');
+  mirror('#mic-caption', '#hs-status');
+  mirror('#keypad-buf', '#hs-keys');
+  mirror('#keypad-hint', '#hs-soft', true);  // escaped when it was built (renderKeypad)
+  $('#hs-green').addEventListener('click', () => {
+    if (!$('#precall').hidden) $('#dial-btn').click();
+    else if (!$('#aftercall').hidden) $('#again-btn').click();
+  });
+  const tick = () => {
+    const d = new Date();
+    $('#hs-clock').textContent = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  };
+  tick();
+  setInterval(tick, 15000);
+}
+
+bindHandset();
 boot();

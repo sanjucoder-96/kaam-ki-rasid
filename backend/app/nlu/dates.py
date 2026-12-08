@@ -2,7 +2,9 @@
 
 Handles "1 December", "1st December", "पहली दिसंबर", "ek tareekh", "agle Somvar",
 "kal", "parson", "दिसंबर की 5 तारीख", "is mahine ki 5 tareekh", "1/12", Odia forms like
-"ଡିସେମ୍ବର 1 ରୁ". When the month is unclear the next matching date is chosen.
+"ଡିସେମ୍ବର 1 ରୁ", Telugu ("డిసెంబర్ 14 నుండి", "పద్నాలుగో తేదీ", "వచ్చే సోమవారం", "రేపటి నుండి") and
+Kannada ("ಡಿಸೆಂಬರ್ 14ರಿಂದ", "ಮುಂದಿನ ಸೋಮವಾರದಿಂದ", "ನಾಳೆಯಿಂದ"). When the month is unclear the next
+matching date is chosen.
 """
 from __future__ import annotations
 
@@ -11,10 +13,9 @@ from datetime import date, timedelta
 
 from .lexicon import (DATE_WORDS, DAY_AFTER_WORDS, MONTH_UNIT_WORDS, MONTHS, NEXT_WORDS, ORDINAL_WORDS,
                       THIS_WORDS, TODAY_WORDS, TOMORROW_WORDS, WEEKDAYS)
-from .normalize import Token
-from .numbers import parse_number_at
+from .normalize import Token, stems
+from .numbers import parse_number_at, tens_unit
 
-_ODIA_SUFFIXES = ("ରୁ", "ରେ", "ର", "କୁ")
 _LINKERS = {"ki", "ke", "ka", "की", "के", "का", "ର"}
 
 
@@ -26,37 +27,58 @@ class DateHit:
     kind: str
 
 
-def _strip_suffix(k: str) -> str:
-    for suf in _ODIA_SUFFIXES:
-        if k.endswith(suf) and len(k) > len(suf) + 1:
-            return k[: -len(suf)]
-    return k
+def _lookup(k: str, table: dict):
+    """table[k], or table[bare word] when an ending is glued on ("ସୋମବାରରୁ", "ಸೋಮವಾರದಿಂದ")."""
+    if k in table:
+        return table[k]
+    for b in stems(k):
+        if b in table:
+            return table[b]
+    return None
+
+
+def _is(tok: Token, words: set[str]) -> bool:
+    return tok.key in words or any(b in words for b in stems(tok.key))
 
 
 def month_of(tok: Token) -> int | None:
-    return MONTHS.get(tok.key) or MONTHS.get(_strip_suffix(tok.key))
+    return _lookup(tok.key, MONTHS)
 
 
 def weekday_of(tok: Token) -> int | None:
-    wd = WEEKDAYS.get(tok.key)
-    if wd is None:
-        wd = WEEKDAYS.get(_strip_suffix(tok.key))
-    return wd
+    return _lookup(tok.key, WEEKDAYS)
 
 
 def _is_date_word(tok: Token) -> bool:
-    return tok.key in DATE_WORDS or _strip_suffix(tok.key) in DATE_WORDS
+    return _is(tok, DATE_WORDS)
 
 
 def _day_at(tokens: list[Token], i: int) -> tuple[int, int] | None:
+    """A day of the month starting at tokens[i]: (day, tokens used). One word, or tens + units
+    ("ఇరవై ఒకటి", "twenty one")."""
     if i < 0 or i >= len(tokens):
         return None
     t = tokens[i]
     if t.key in ORDINAL_WORDS:
         return ORDINAL_WORDS[t.key], 1
+    tu = tens_unit(tokens, i)
+    if tu:
+        return tu if 1 <= tu[0] <= 31 else None
     r = parse_number_at(tokens, i)
     if r and 1 <= r[0] <= 31 and r[1] == 1:
         return r
+    return None
+
+
+def _day_before(tokens: list[Token], end: int) -> tuple[int, int] | None:
+    """A day of the month ending at tokens[end] (inclusive): (day, start index)."""
+    if end >= 1:
+        tu = tens_unit(tokens, end - 1)
+        if tu and 1 <= tu[0] <= 31:
+            return tu[0], end - 1
+    dm = _day_at(tokens, end)
+    if dm and dm[1] == 1:
+        return dm[0], end
     return None
 
 
@@ -148,23 +170,23 @@ def find_date(tokens: list[Token], today: date, skip: set[int] | None = None) ->
 
         m = month_of(t)
         if m:
-            # day before month: "1 December", "पहली दिसंबर", "1 tareekh December"
+            # day before month: "1 December", "पहली दिसंबर", "1 tareekh December", "ఇరవై ఒకటి డిసెంబర్"
             for back in (1, 2):
                 if i - back in skip:
                     break
-                dm = _day_at(tokens, i - back)
-                if dm and (back == 1 or _is_date_word(tokens[i - 1])):
+                db = _day_before(tokens, i - back)
+                if db and (back == 1 or _is_date_word(tokens[i - 1])) and db[1] not in skip:
                     year = _year_at(tokens, i + 1)
-                    v = resolve_day_month(today, dm[0], m, year)
+                    v = resolve_day_month(today, db[0], m, year)
                     if v:
-                        return DateHit(v, i - back, i + 1 + (1 if year else 0), "day_month")
-            # month before day: "December 1", "दिसंबर की 5 तारीख"
+                        return DateHit(v, db[1], i + 1 + (1 if year else 0), "day_month")
+            # month before day: "December 1", "दिसंबर की 5 तारीख", "డిసెంబర్ పద్నాలుగో తేదీ", "ಡಿಸೆಂಬರ್ 14ರಿಂದ"
             j = i + 1
             if j < n and tokens[j].key in _LINKERS:
                 j += 1
             dm = _day_at(tokens, j)
             if dm:
-                end = j + 1
+                end = j + dm[1]
                 if end < n and _is_date_word(tokens[end]):
                     end += 1
                 year = _year_at(tokens, end)
@@ -173,17 +195,17 @@ def find_date(tokens: list[Token], today: date, skip: set[int] | None = None) ->
                     return DateHit(v, i, end + (1 if year else 0), "day_month")
 
         if _is_date_word(t):
-            dm = _day_at(tokens, i - 1)
-            if dm and (i - 1) not in skip:
+            db = _day_before(tokens, i - 1)
+            if db and db[1] not in skip and (i - 1) not in skip:
                 ctx = _month_context(tokens, i - 5, i)
-                v = resolve_day_only(today, dm[0], ctx)
+                v = resolve_day_only(today, db[0], ctx)
                 if v:
-                    return DateHit(v, i - 1, i + 1, "day_only")
+                    return DateHit(v, db[1], i + 1, "day_only")
             dm = _day_at(tokens, i + 1)
             if dm:
                 v = resolve_day_only(today, dm[0])
                 if v:
-                    return DateHit(v, i, i + 2, "day_only")
+                    return DateHit(v, i, i + 1 + dm[1], "day_only")
 
         wd = weekday_of(t)
         if wd is not None:
@@ -191,11 +213,11 @@ def find_date(tokens: list[Token], today: date, skip: set[int] | None = None) ->
             start = i - 1 if i > 0 and (tokens[i - 1].key in NEXT_WORDS or tokens[i - 1].key in THIS_WORDS) else i
             return DateHit(next_weekday(today, wd, allow_today), start, i + 1, "weekday")
 
-        if t.key in TODAY_WORDS:
+        if _is(t, TODAY_WORDS):
             return DateHit(today, i, i + 1, "relative")
-        if t.key in TOMORROW_WORDS:
+        if _is(t, TOMORROW_WORDS):
             return DateHit(today + timedelta(days=1), i, i + 1, "relative")
-        if t.key in DAY_AFTER_WORDS:
+        if _is(t, DAY_AFTER_WORDS):
             return DateHit(today + timedelta(days=2), i, i + 1, "relative")
     return None
 
@@ -207,5 +229,5 @@ def find_bare_day(tokens: list[Token], today: date) -> DateHit | None:
         if dm:
             v = resolve_day_only(today, dm[0])
             if v:
-                return DateHit(v, i, i + 1, "day_only")
+                return DateHit(v, i, i + dm[1], "day_only")
     return None

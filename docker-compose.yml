@@ -1,13 +1,15 @@
 # docker compose up  ->  open http://localhost:8080 in Chrome
 # Every variable below is optional. With none set, the app runs on the browser's
-# Hindi speech engine and the rule-based extractor. Put values in a .env file next
+# speech engine (Hindi, Odia, Telugu or Kannada) and the rule-based extractor. Put values in a .env file next
 # to this file (see .env.example) or export them in your shell.
 services:
   app:
     build: .
     image: kaam-ki-rasid:local
     ports:
-      - "${PORT:-8080}:8000"
+      # Only this computer can open the app (a venue's Wi-Fi can't). To let other devices on the
+      # network in, set BIND_ADDRESS=0.0.0.0, and set HELPER_PIN too.
+      - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-8080}:8000"
     environment:
       SARVAM_API_KEY: ${SARVAM_API_KEY:-}
       SARVAM_STT_MODEL: ${SARVAM_STT_MODEL:-saaras:v4}
@@ -18,13 +20,24 @@ services:
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
       LLM_MODEL: ${LLM_MODEL:-}
+      HELPER_PIN: ${HELPER_PIN:-}
       SEED_SAMPLE_DATA: ${SEED_SAMPLE_DATA:-true}
       DEMO_TODAY: ${DEMO_TODAY:-}
       TIMEZONE: ${TIMEZONE:-Asia/Kolkata}
       SARVAM_BASE_URL: ${SARVAM_BASE_URL:-https://api.sarvam.ai}
       SARVAM_STT_MODE: ${SARVAM_STT_MODE:-transcribe}
-      SARVAM_STT_AUTODETECT: ${SARVAM_STT_AUTODETECT:-true}
       LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-8}
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      DEMO_TOOLS: ${DEMO_TOOLS:-true}
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+      TWILIO_NUMBER: ${TWILIO_NUMBER:-}
+      PHONE_VOICE: ${PHONE_VOICE:-Google.hi-IN-Neural2-A}
+      PHONE_VOICE_TE: ${PHONE_VOICE_TE:-Google.te-IN-Standard-A}
+      PHONE_VOICE_KN: ${PHONE_VOICE_KN:-Google.kn-IN-Standard-A}
+      PHONE_LANGUAGES: ${PHONE_LANGUAGES:-hi,od,te,kn}
+      PHONE_TTS: ${PHONE_TTS:-twilio}
+      PHONE_RECORD: ${PHONE_RECORD:-true}
     volumes:
       - kkr-data:/data
     restart: unless-stopped

@@ -1,6 +1,7 @@
 """Sarvam AI speech-to-text and text-to-speech (used only when SARVAM_API_KEY is set).
 
-Without a key the browser does both, using its built-in Hindi speech recognition and voice.
+Without a key the browser does both, using its built-in speech recognition and voice.
+Sarvam speaks and understands all four call languages: hi-IN, od-IN, te-IN, kn-IN.
 """
 from __future__ import annotations
 
@@ -10,10 +11,11 @@ import logging
 import httpx
 
 from . import config
+from .prompts import SPEECH_CODES
 
 log = logging.getLogger("kkr.speech")
 
-TTS_LANG = {"hi": "hi-IN", "od": "od-IN"}
+TTS_LANG = dict(SPEECH_CODES)  # hi-IN, od-IN, te-IN, kn-IN
 
 
 class SpeechError(RuntimeError):
@@ -25,11 +27,12 @@ def enabled() -> bool:
 
 
 async def transcribe(audio: bytes, filename: str, content_type: str, lang: str) -> dict:
-    """Bhojpuri, Magahi and Maithili go through the Hindi model (the read-back catches errors).
-    With auto-detect on, Odia speech is detected so the call can switch to Odia prompts."""
+    """Sarvam is told the call's language: the call is locked to it, so a guess can never switch it (a Hindi
+    call that suddenly answered in Odia was a guess). Bhojpuri, Magahi and Maithili go through the Hindi model
+    (the read-back catches errors)."""
     if not enabled():
         raise SpeechError("SARVAM_API_KEY not set")
-    language = "od-IN" if lang == "od" else ("unknown" if config.SARVAM_STT_AUTODETECT else "hi-IN")
+    language = SPEECH_CODES.get(lang, "hi-IN")
     headers = {"api-subscription-key": config.SARVAM_API_KEY}
     data = {"model": config.SARVAM_STT_MODEL, "mode": config.SARVAM_STT_MODE, "language_code": language}
     async with httpx.AsyncClient(timeout=25) as client:

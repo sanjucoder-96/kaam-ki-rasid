@@ -1,4 +1,8 @@
-"""Plain-code validation and deadline rules (the LLM, when used, only extracts)."""
+"""Plain-code validation and deadline rules (the LLM, when used, only extracts).
+
+The deadlines come from the VB-G RAM G Act, 2025 and the VB-G RAM G Grievance Redressal Rules, 2026.
+States fill in details (forms, who hears appeals, holidays), so the letters they drive are drafts for
+the union or a lawyer to check."""
 from __future__ import annotations
 
 import re
@@ -9,7 +13,18 @@ from .nlu.lexicon import STATE_CODES
 JOB_CARD_RE = re.compile(r"^[A-Z]{2}(-\d{1,6}){1,6}(/\d{1,6})?$")
 MAX_DAYS = 125          # days of work guaranteed per household per year
 START_WINDOW_DAYS = 60  # start date must be within the next 60 days
-WORK_DUE_DAYS = 15      # work is due within 15 days of the request
+WORK_DUE_DAYS = 15      # work is due within 15 days of the request (Sec. 11(1))
+
+# After the due date: every other clock in the Act
+ALLOWANCE_PAY_DAYS = 15     # Sec. 11(5): the allowance is paid within 15 days of becoming due
+ENQUIRY_WORKING_DAYS = 7    # Sch. I para 28(c): enquiry and disposal within 7 working days of the grievance
+RESOLVE_DAYS = 15           # Sch. I para 28(d), (l): resolved within 15 days, else escalated automatically
+APPEAL_DAYS = 45            # Sch. I para 28(j): an appeal is filed within 45 days of the order
+APPEAL_DECIDE_DAYS = 30     # Sch. I para 28(k): and decided within 30 days of being received
+WAGE_DAYS = 15              # Sch. II para 6(1): wages within 15 days of the muster roll closing,
+WAGE_COMP_AFTER = 16        # ... then compensation for each day of delay beyond the 16th day
+WAGE_COMP_RATE = 0.0005     # ... at 0.05% of the unpaid wages per day
+CHECKIN_KINDS = ("before", "due", "enquiry", "resolve", "wages")
 
 DEFAULT_SETTINGS = {
     "default_state": "Bihar",
@@ -17,6 +32,20 @@ DEFAULT_SETTINGS = {
     "helpline": "1800 000 0000",
     "union": {"name": "Gram Mazdoor Sangathan (sample)", "phone": "1800 123 0000"},
     "block_office": {"name": "Block Programme Office (sample)", "phone": "1800 456 0000"},
+    "public_url": "",  # where phones reach this app, for the QR code on receipts (e.g. a tunnel address)
+    # Daily wage rate for unskilled work: VB-G RAM G notification of 30 Jun 2026, from 1 Jul 2026. Check before use.
+    "wage_rates": {"Bihar": 300, "Jharkhand": 300, "Odisha": 300, "Andhra Pradesh": 312, "Telangana": 308,
+                   "Karnataka": 382},
+    # Days that are not working days for the 7-working-day clock, besides Sundays. MM-DD repeats every year,
+    # YYYY-MM-DD is one day. SAMPLE: national holidays only; add the state's notified list.
+    "holidays": {
+        "Bihar": ["01-26", "08-15", "10-02", "12-25"],
+        "Jharkhand": ["01-26", "08-15", "10-02", "12-25"],
+        "Odisha": ["01-26", "08-15", "10-02", "12-25"],
+        "Andhra Pradesh": ["01-26", "08-15", "10-02", "12-25"],
+        "Telangana": ["01-26", "08-15", "10-02", "12-25"],
+        "Karnataka": ["01-26", "08-15", "10-02", "12-25"],
+    },
     "pause_windows": {
         "Bihar": [
             {"from": "07-01", "to": "07-31", "label": "Paddy transplanting — SAMPLE dates, not official"},
@@ -30,8 +59,26 @@ DEFAULT_SETTINGS = {
             {"from": "06-25", "to": "07-20", "label": "Kharif sowing — SAMPLE dates, not official"},
             {"from": "12-10", "to": "12-31", "label": "Kharif harvest — SAMPLE dates, not official"},
         ],
+        "Andhra Pradesh": [
+            {"from": "07-01", "to": "08-15", "label": "Paddy transplanting — SAMPLE dates, not official"},
+            {"from": "03-15", "to": "04-15", "label": "Rabi harvest — SAMPLE dates, not official"},
+        ],
+        "Telangana": [
+            {"from": "07-01", "to": "08-15", "label": "Paddy transplanting — SAMPLE dates, not official"},
+            {"from": "03-15", "to": "04-15", "label": "Rabi harvest — SAMPLE dates, not official"},
+        ],
+        "Karnataka": [
+            {"from": "06-15", "to": "07-31", "label": "Kharif sowing — SAMPLE dates, not official"},
+            {"from": "10-15", "to": "11-15", "label": "Kharif harvest — SAMPLE dates, not official"},
+        ],
     },
 }
+STATES = tuple(DEFAULT_SETTINGS["pause_windows"])
+# Settings that hold one entry per state: a saved copy keeps its states and gains any state added later.
+PER_STATE = ("wage_rates", "holidays", "pause_windows")
+# For a call without a job card, the state comes from the call's language (a Telugu call is not filed under
+# Bihar): the helper's default state if it speaks that language, else the first one listed here.
+LANG_STATES = {"od": ("Odisha",), "te": ("Andhra Pradesh", "Telangana"), "kn": ("Karnataka",)}
 
 
 def valid_job_card(jc: str | None) -> bool:
@@ -98,5 +145,161 @@ def pause_window(state: str | None, d: date, settings: dict) -> dict | None:
 def merge_settings(stored: dict | None) -> dict:
     out = {k: (v.copy() if isinstance(v, dict) else v) for k, v in DEFAULT_SETTINGS.items()}
     for k, v in (stored or {}).items():
-        out[k] = v
+        if k in PER_STATE and isinstance(v, dict):
+            out[k] = {**DEFAULT_SETTINGS[k], **v}  # settings saved before a state was added still get it
+        else:
+            out[k] = v
     return out
+
+
+def default_state_for(lang: str | None, settings: dict) -> str:
+    default = settings.get("default_state") or DEFAULT_SETTINGS["default_state"]
+    states = LANG_STATES.get(lang or "")
+    if not states or default in states:
+        return default
+    return states[0]
+
+
+# ---------------------------------------------------------------- the Act's other clocks
+def holidays(state: str | None, settings: dict, years) -> set[date]:
+    out: set[date] = set()
+    for item in (settings.get("holidays") or {}).get(state or "", []):
+        try:
+            parts = [int(x) for x in str(item).split("-")]
+            if len(parts) == 3:
+                out.add(date(*parts))
+            elif len(parts) == 2:
+                out.update(date(y, parts[0], parts[1]) for y in years)
+        except ValueError:
+            continue
+    return out
+
+
+def add_working_days(start: date, n: int, state: str | None, settings: dict) -> date:
+    """The day that is n working days after start. Sundays and the state's listed holidays don't count."""
+    off = holidays(state, settings, range(start.year, start.year + 2))
+    d, left = start, n
+    while left > 0:
+        d += timedelta(days=1)
+        if d.weekday() != 6 and d not in off:
+            left -= 1
+    return d
+
+
+def work_end_estimate(start: date, days_worked: int) -> date:
+    """The last day of work if it ran from the start date with Sundays off: an estimate of when the
+    muster roll closed, until a helper enters the real date."""
+    d, left = start, max(1, int(days_worked or 1))
+    while True:
+        if d.weekday() != 6:
+            left -= 1
+            if left == 0:
+                return d
+        d += timedelta(days=1)
+
+
+def wage_compensation(unpaid: float, days_late: int) -> float:
+    """Sch. II para 6(1): 0.05% of the unpaid wages for each day of delay beyond the 16th day."""
+    return round(max(0, days_late) * WAGE_COMP_RATE * max(0.0, unpaid), 2)
+
+
+def _d(iso: str | None) -> date | None:
+    try:
+        return date.fromisoformat(str(iso)[:10]) if iso else None
+    except ValueError:
+        return None
+
+
+def case_dates(rec: dict, settings: dict) -> dict:
+    """The date of every clock that has started for this receipt."""
+    case = rec.get("case") or {}
+    out: dict[str, date] = {}
+    due = _d(rec.get("due_date"))
+    if not due:
+        return out
+    out["before"] = due - timedelta(days=5)
+    out["due"] = due
+    if rec.get("status") == "overdue" or case.get("grievance"):
+        out["allowance"] = due + timedelta(days=ALLOWANCE_PAY_DAYS)
+    filed = _d((case.get("grievance") or {}).get("filed_on"))
+    if filed:
+        out["grievance"] = filed
+        out["enquiry"] = add_working_days(filed, ENQUIRY_WORKING_DAYS, rec.get("state"), settings)
+        out["resolve"] = filed + timedelta(days=RESOLVE_DAYS)
+    order = _d((case.get("order") or {}).get("on"))
+    if order:
+        out["order"] = order
+        out["appeal"] = order + timedelta(days=APPEAL_DAYS)
+    if rec.get("status") == "work_given":
+        closed = _d((case.get("wages") or {}).get("muster_closed_on"))
+        start = _d(rec.get("start_date"))
+        if not closed and start:
+            closed = work_end_estimate(start, rec.get("days_worked") or rec.get("days") or 1)
+        if closed:
+            out["muster_closed"] = closed
+            out["wages_due"] = closed + timedelta(days=WAGE_DAYS)
+            out["wages"] = closed + timedelta(days=WAGE_COMP_AFTER + 1)  # the first day compensation runs
+    return out
+
+
+def checkin_date(rec: dict, which: str, settings: dict) -> date | None:
+    """When the check-in call for this step is due."""
+    return case_dates(rec, settings).get(which)
+
+
+def case_steps(rec: dict, settings: dict, today: date) -> list[dict]:
+    """Every deadline that applies to this receipt, in order, with the rule behind it.
+    outcome: "ok" (the law was met or the step is done), "missed", or None (still open)."""
+    if not rec.get("due_date") or rec.get("incomplete_reason"):
+        return []
+    case = rec.get("case") or {}
+    dates = case_dates(rec, settings)
+    answers = {}
+    for c in rec.get("checkins") or []:
+        if not c.get("early"):  # an answer given before the deadline doesn't settle the step
+            answers[c.get("which")] = c.get("answer")  # the latest answer for each step
+    resolved = _d(case.get("resolved_on"))
+    status = rec.get("status")
+    steps = [{"key": "asked", "date": _d(rec.get("created_at")), "outcome": "ok", "law": "Sch. II para 2"}]
+    due_outcome = "ok" if status == "work_given" else ("missed" if status == "overdue" else None)
+    steps.append({"key": "due", "date": dates["due"], "outcome": due_outcome, "law": "Sec. 11(1)", "checkin": "due"})
+    if "allowance" in dates:
+        missed = any(answers.get(w) == "no" and dates.get(w) and dates[w] >= dates["allowance"]
+                     for w in ("enquiry", "resolve"))
+        steps.append({"key": "allowance", "date": dates["allowance"], "law": "Sec. 11(5)",
+                      "outcome": "ok" if resolved else ("missed" if missed else None)})
+    if "grievance" in dates:
+        steps.append({"key": "grievance", "date": dates["grievance"], "outcome": "ok", "law": "Sch. II para 11",
+                      "reg_no": (case.get("grievance") or {}).get("reg_no")})
+        for key, law in (("enquiry", "Sch. I para 28(c)"), ("resolve", "Sch. I para 28(d), (l)")):
+            a = answers.get(key)
+            if key == "enquiry" and a is None and answers.get("resolve") == "no":
+                a = "no"  # still nothing after 15 days, so nothing within the 7 working days either
+            outcome = "ok" if (resolved and resolved <= dates[key]) or a == "yes" else ("missed" if a == "no" else None)
+            steps.append({"key": key, "date": dates[key], "outcome": outcome, "law": law, "checkin": key})
+        esc = _d((case.get("escalation") or {}).get("drafted_on"))
+        if esc:
+            steps.append({"key": "escalated", "date": esc, "outcome": "ok", "law": "Sch. I para 28(l), 29"})
+    if "appeal" in dates:
+        drafted = _d((case.get("appeal") or {}).get("drafted_on"))
+        steps.append({"key": "order", "date": dates["order"], "outcome": "ok", "law": "Sch. I para 28(i)"})
+        steps.append({"key": "appeal", "date": dates["appeal"], "law": "Sch. I para 28(j), (k)",
+                      "outcome": "ok" if drafted else ("missed" if today > dates["appeal"] else None)})
+    if "wages" in dates:
+        a = answers.get("wages")
+        steps.append({"key": "wages", "date": dates["wages_due"], "law": "Sch. II para 6(1)", "checkin": "wages",
+                      "outcome": "ok" if a == "yes" else ("missed" if a == "no" else None),
+                      "estimated": not (case.get("wages") or {}).get("muster_closed_on")})
+    open_seen = False
+    for st in steps:
+        if st["outcome"] == "ok":
+            st["state"] = "done"
+        elif st["outcome"] == "missed":
+            st["state"] = "late"
+        elif not open_seen:
+            st["state"] = "next"
+            open_seen = True
+        else:
+            st["state"] = "later"
+        st["date"] = st["date"].isoformat() if st["date"] else None
+    return steps

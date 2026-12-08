@@ -17,20 +17,24 @@ from . import config
 log = logging.getLogger("kkr.llm")
 
 SYSTEM = """You extract fields from ONE utterance by a caller in a phone call. The caller is a rural worker in
-India asking for job-guarantee (rozgar guarantee) work. They may speak Hindi, Bhojpuri, Magahi, Maithili, Odia or
-Hinglish, written in Devanagari, Odia or Latin script, and may mix English words such as "job card" or "December".
+India asking for job-guarantee (rozgar guarantee, upadhi hami) work. They may speak Hindi, Bhojpuri, Magahi,
+Maithili, Odia, Telugu, Kannada or Hinglish, written in Devanagari, Odia, Telugu, Kannada or Latin script, and may
+mix English words such as "job card" or "December".
 
 Today is {today} ({weekday}). The agent just asked about: {target}.
 
 Return ONLY a JSON object with exactly these keys:
-- "names": list of {{"name": <name exactly as said, same script>, "rel": <Hindi relation word such as "पत्नी",
-  "बेटा", or null for the caller>}} for the people who need work; [] if no names were said.
+- "names": list of {{"name": <name exactly as said, same script, without case endings such as "-కు" or "-ಗೆ">,
+  "rel": <Hindi relation word such as "पत्नी", "बेटा" (also for Telugu "భార్య" or Kannada "ಹೆಂಡತಿ"), or null for
+  the caller>}} for the people who need work; [] if no names were said.
 - "job_card": the job card number if said, as two capital letters then digit groups joined by "-", with the family
   number after "/", e.g. "BH-05-002-014-001/245"; null if not said.
 - "village": the village name exactly as said; null if not said.
 - "start_date": the date work should start as YYYY-MM-DD. Resolve "kal", "agle somvar", "ek tareekh", "1st
-  December" against today; if the month is unclear choose the next matching date. null if not said.
-- "days": integer number of days of work wanted ("chaudah", "fourteen", "14" are all 14); null if not said.
+  December", "రేపటి నుండి", "ಮುಂದಿನ ಸೋಮವಾರದಿಂದ" against today; if the month is unclear choose the next matching
+  date. null if not said.
+- "days": integer number of days of work wanted ("chaudah", "fourteen", "పద్నాలుగు", "ಹದಿನಾಲ್ಕು", "14" are all
+  14); null if not said.
 
 Never guess, infer or invent a value the caller did not actually say - use null (or [] for names)."""
 

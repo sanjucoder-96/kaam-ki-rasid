@@ -1,5 +1,7 @@
 // Voice in and out.
-//  - Browser mode (no keys): Web Speech API recognition (hi-IN / or-IN) + speechSynthesis.
+//  - Browser mode (no keys): Web Speech API recognition (hi-IN / or-IN / te-IN / kn-IN) + speechSynthesis.
+//    The recogniser and the voice always use the call's language: there is no guessing and no quiet switch to
+//    another language (a missing Telugu voice means a notice and the line on screen, never a Hindi voice).
 //  - Sarvam mode (SARVAM_API_KEY set on the server): we record 16 kHz WAV with simple
 //    voice-activity detection and send it to /api/stt; speech comes from /api/tts.
 // Both modes: mic stops after 1.5 s of silence; 8 s with no speech returns "no_speech".
@@ -11,6 +13,10 @@ const NO_SPEECH_MS = 8000;
 const MAX_UTTERANCE_MS = 25000;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// v4-lang: the call's language -> the browser's speech code, the voice's language prefix, and its English name
+const SPEECH = { hi: 'hi-IN', od: 'or-IN', te: 'te-IN', kn: 'kn-IN' };
+const VOICE_LANG = { hi: ['hi'], od: ['or', 'od'], te: ['te'], kn: ['kn'] };
+const NAME_EN = { hi: 'Hindi', od: 'Odia', te: 'Telugu', kn: 'Kannada' };
 
 export const support = {
   recognition: !!SR,
@@ -199,19 +205,26 @@ export class Voice {
   }
 
   async voiceFor(lang) {
-    const code = lang === 'od' ? 'or' : 'hi';
+    const codes = VOICE_LANG[lang] || VOICE_LANG.hi;
     const voices = await this._voices();
-    const match = voices.filter((v) => (v.lang || '').toLowerCase().replace('_', '-').startsWith(code));
-    return match.find((v) => /google/i.test(v.name)) || match[0] || null;
+    const match = voices.filter((v) => {
+      const l = (v.lang || '').toLowerCase().replace('_', '-');
+      return codes.some((c) => l === c || l.startsWith(`${c}-`));
+    });
+    // Chrome's Google voices first, then Edge's natural ones (Edge has Telugu and Kannada voices)
+    return match.find((v) => /google/i.test(v.name)) || match.find((v) => /natural|online/i.test(v.name)) || match[0] || null;
   }
 
   async _speakBrowser(text, lang, token) {
     const voice = await this.voiceFor(lang);
     if (!voice) {
-      // No voice installed for this language (common for Odia): leave time to read the screen.
-      this.onNotice && this.onNotice(lang === 'od'
-        ? 'No Odia voice in this browser — read the screen, or set SARVAM_API_KEY for Odia speech.'
-        : 'No Hindi voice in this browser — read the screen, or use Chrome.');
+      // No voice installed for this language (common for Odia; Chrome on a laptop has no Telugu or Kannada voice):
+      // leave time to read the screen. Never speak the line with another language's voice.
+      const name = NAME_EN[lang] || 'Hindi';
+      this.onNotice && this.onNotice({
+        hi: 'No Hindi voice in this browser — read the screen, or use Chrome.',
+        od: 'No Odia voice in this browser — read the screen, or set SARVAM_API_KEY for Odia speech.',
+      }[lang] || `No ${name} voice in this browser — read the screen, open the app in Microsoft Edge (it has ${name} voices), or set SARVAM_API_KEY for ${name} speech.`);
       await sleep(Math.min(7000, 800 + text.length * 45));
       return;
     }
@@ -320,13 +333,15 @@ export class Voice {
         };
         rec.onerror = (e) => {
           if (e.error === 'no-speech' || e.error === 'aborted') return;
-          if (e.error === 'language-not-supported' && code !== 'hi-IN') {
+          if (e.error === 'language-not-supported' && code === 'or-IN') {
+            // Odia only, as before: the call stays Odia, the recogniser hears it with the Hindi model
             this.onNotice && this.onNotice('This browser cannot recognise Odia — listening with the Hindi model.');
             rec.onend = null;
             try { rec.abort(); } catch { /* ignore */ }
             start('hi-IN');
             return;
           }
+          if (e.error === 'language-not-supported') { finish({ event: 'error', error: 'lang_unsupported' }); return; }
           if (e.error === 'not-allowed' || e.error === 'service-not-allowed') finish({ event: 'error', error: 'mic_blocked' });
           else if (e.error === 'audio-capture') finish({ event: 'error', error: 'no_mic' });
           else if (e.error === 'network') finish({ event: 'error', error: 'network' });
@@ -342,7 +357,7 @@ export class Voice {
         };
         try { rec.start(); } catch { finish({ event: 'error', error: 'start_failed' }); }
       };
-      start(lang === 'od' ? 'or-IN' : 'hi-IN');
+      start(SPEECH[lang] || 'hi-IN');
     });
   }
 

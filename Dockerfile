@@ -10,8 +10,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # Python wheels only: PDF text shaping (HarfBuzz) and fonts are bundled, no system packages needed.
-COPY backend/requirements.txt /app/backend/requirements.txt
-RUN pip install -r /app/backend/requirements.txt
+COPY backend/requirements.txt backend/constraints.txt /app/backend/
+RUN pip install -r /app/backend/requirements.txt -c /app/backend/constraints.txt
 
 COPY backend /app/backend
 COPY frontend /app/frontend

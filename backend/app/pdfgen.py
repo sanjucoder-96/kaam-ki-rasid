@@ -1,22 +1,44 @@
 """One-page PDFs in the caller's script: the work application (with a blank box for the
 panchayat's dated stamp) and, if work is late, the unemployment-allowance request.
 
-fpdf2 + HarfBuzz shaping + bundled Noto fonts, so Devanagari and Odia conjuncts render
-correctly with no system packages. A PNG thumbnail feeds the WhatsApp-style preview.
+fpdf2 + HarfBuzz shaping + bundled Noto fonts, so Devanagari, Odia, Telugu and Kannada conjuncts
+render correctly with no system packages. A PNG thumbnail feeds the page preview.
 """
 from __future__ import annotations
 
+import functools
+import threading
 from datetime import date, datetime
 from pathlib import Path
 
 from fpdf import FPDF
 
 from . import prompts as P
+from .lang import BY_CODE as _MORE
 
 FONT_DIR = Path(__file__).parent / "fonts"
 
-STATE_HI = {"Bihar": "बिहार", "Jharkhand": "झारखंड", "Odisha": "ओडिशा"}
-STATE_OD = {"Bihar": "ବିହାର", "Jharkhand": "ଝାଡ଼ଖଣ୍ଡ", "Odisha": "ଓଡ଼ିଶା"}
+# PDFium (used for the PNG thumbnail) is not thread-safe, and calls now run in parallel,
+# so PDFs are made one at a time. Each takes well under a second.
+_PDF_LOCK = threading.Lock()
+
+
+def _one_at_a_time(fn):
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        with _PDF_LOCK:
+            return fn(*args, **kwargs)
+    return wrapper
+
+STATE_HI = {"Bihar": "बिहार", "Jharkhand": "झारखंड", "Odisha": "ओडिशा", "Andhra Pradesh": "आंध्र प्रदेश",
+            "Telangana": "तेलंगाना", "Karnataka": "कर्नाटक"}
+STATE_OD = {"Bihar": "ବିହାର", "Jharkhand": "ଝାଡ଼ଖଣ୍ଡ", "Odisha": "ଓଡ଼ିଶା", "Andhra Pradesh": "ଆନ୍ଧ୍ର ପ୍ରଦେଶ",
+            "Telangana": "ତେଲେଙ୍ଗାନା", "Karnataka": "କର୍ଣ୍ଣାଟକ"}
+STATES = {"hi": STATE_HI, "od": STATE_OD, **{c: m.STATES for c, m in _MORE.items()}}
+# each language's font, and the fonts for anything else on the page (a name said in another script, Latin)
+FONTS = {"hi": "Deva", "od": "Orya", "te": "Telu", "kn": "Knda"}
+_FONT_FILES = {"Deva": "NotoSansDevanagari", "Orya": "NotoSansOriya", "Telu": "NotoSansTelugu",
+               "Knda": "NotoSansKannada", "Latn": "NotoSans"}
 
 L = {
     "hi": {
@@ -38,6 +60,7 @@ L = {
         "sign": "आवेदक के हस्ताक्षर / अँगूठे का निशान",
         "stamp": "पंचायत की मोहर और तारीख़",
         "receiver": "पावती देने वाले का नाम व पद: ____________________",
+        "demo_tag": " (डेमो तारीख़)",
         "footer": "यह आवेदन 'काम की रसीद' प्रोटोटाइप से बना है।",
         "days_unit": "दिन",
         "a_title": "बेरोज़गारी भत्ते के लिए आवेदन",
@@ -50,6 +73,12 @@ L = {
         "a_note": "भत्ता नियमों और अधिकारियों के फ़ैसले पर निर्भर है। यह आवेदन भत्ते की गारंटी नहीं है।",
         "a_help": "मदद",
         "a_stamp": "कार्यालय की मोहर और तारीख़",
+        "v_title": "इस रसीद की जाँच करें",
+        "v_how": "फ़ोन के कैमरे से QR कोड स्कैन करें। रसीद बनने के बाद इसमें कुछ भी बदला गया हो, तो जाँच में दिख जाएगा।",
+        "v_code": "फ़िंगरप्रिंट",
+        "v_type": "QR न चले तो {url} खोलकर रसीद नंबर और फ़िंगरप्रिंट डालें।",
+        "v_line": "रिकॉर्ड बुक की लाइन {n}",
+        "v_of": "मूल रसीद {rid} की जाँच करें",
     },
     "od": {
         "brand": "କାମ କି ରସିଦ",
@@ -70,6 +99,7 @@ L = {
         "sign": "ଆବେଦକଙ୍କ ଦସ୍ତଖତ / ଆଙ୍ଗୁଠି ଚିହ୍ନ",
         "stamp": "ପଞ୍ଚାୟତ ମୋହର ଓ ତାରିଖ",
         "receiver": "ପ୍ରାପ୍ତି ସ୍ୱୀକାରକାରୀଙ୍କ ନାମ ଓ ପଦବୀ: ____________________",
+        "demo_tag": " (ଡେମୋ ତାରିଖ)",
         "footer": "ଏହି ଆବେଦନ 'କାମ କି ରସିଦ' ପ୍ରୋଟୋଟାଇପରୁ ତିଆରି।",
         "days_unit": "ଦିନ",
         "a_title": "ବେକାରୀ ଭତ୍ତା ପାଇଁ ଆବେଦନ",
@@ -82,8 +112,16 @@ L = {
         "a_note": "ଭତ୍ତା ନିୟମ ଓ ଅଧିକାରୀଙ୍କ ନିଷ୍ପତ୍ତି ଉପରେ ନିର୍ଭର କରେ। ଏହି ଆବେଦନ ଭତ୍ତାର ଗ୍ୟାରେଣ୍ଟି ନୁହେଁ।",
         "a_help": "ସାହାଯ୍ୟ",
         "a_stamp": "କାର୍ଯ୍ୟାଳୟ ମୋହର ଓ ତାରିଖ",
+        "v_title": "ଏହି ରସିଦ ଯାଞ୍ଚ କରନ୍ତୁ",
+        "v_how": "ଫୋନ୍ କ୍ୟାମେରାରେ QR କୋଡ୍ ସ୍କାନ୍ କରନ୍ତୁ। ରସିଦ ତିଆରି ପରେ କିଛି ବଦଳିଥିଲେ, ଯାଞ୍ଚରେ ଜଣାପଡ଼ିବ।",
+        "v_code": "ଫିଙ୍ଗରପ୍ରିଣ୍ଟ",
+        "v_type": "QR କାମ ନ କଲେ {url} ଖୋଲି ରସିଦ ନମ୍ବର ଓ ଫିଙ୍ଗରପ୍ରିଣ୍ଟ ଦିଅନ୍ତୁ।",
+        "v_line": "ରେକର୍ଡ ବୁକ୍‌ର ଲାଇନ୍ {n}",
+        "v_of": "ମୂଳ ରସିଦ {rid} ଯାଞ୍ଚ କରନ୍ତୁ",
     },
 }
+
+L.update({c: m.PDF for c, m in _MORE.items()})  # Telugu and Kannada (lang/te.py, lang/kn.py)
 
 INK = (31, 41, 55)
 MUTED = (107, 114, 128)
@@ -97,20 +135,22 @@ class _Doc(FPDF):
         self.lang = lang
         self.set_auto_page_break(False)
         self.set_margins(16, 14, 16)
-        self.add_font("Deva", "", str(FONT_DIR / "NotoSansDevanagari-Regular.ttf"))
-        self.add_font("Deva", "B", str(FONT_DIR / "NotoSansDevanagari-Bold.ttf"))
-        self.add_font("Orya", "", str(FONT_DIR / "NotoSansOriya-Regular.ttf"))
-        self.add_font("Orya", "B", str(FONT_DIR / "NotoSansOriya-Bold.ttf"))
-        self.add_font("Latn", "", str(FONT_DIR / "NotoSans-Regular.ttf"))
-        self.add_font("Latn", "B", str(FONT_DIR / "NotoSans-Bold.ttf"))
-        self.main = "Orya" if lang == "od" else "Deva"
-        self.set_fallback_fonts(["Latn", "Deva", "Orya"] if lang == "od" else ["Latn", "Orya"])
+        for family, stem in _FONT_FILES.items():
+            self.add_font(family, "", str(FONT_DIR / f"{stem}-Regular.ttf"))
+            self.add_font(family, "B", str(FONT_DIR / f"{stem}-Bold.ttf"))
+        self.main = FONTS.get(lang, "Deva")
+        self.set_fallback_fonts(["Latn"] + [f for f in ("Deva", "Orya", "Telu", "Knda") if f != self.main])
         self.set_text_shaping(True)
         self.set_text_color(*INK)
 
     def font(self, size: float, bold: bool = False, color=INK):
         self.set_font(self.main, "B" if bold else "", size)
         self.set_text_color(*color)
+        if self.page and hasattr(self, "_set_font_for_page"):
+            # fpdf2 2.9 sets a paragraph's font inside its first line's q...Q when that line starts with a
+            # fallback-font glyph (Latin text or a bullet in a Hindi letter), so the wrapped lines lost their
+            # font and came out blank or garbled. Setting the font on the page first avoids that.
+            self._out(self._set_font_for_page(self.current_font, self.font_size_pt))
 
     def para(self, text: str, size: float = 11, bold: bool = False, color=INK, h: float = 6.2):
         self.font(size, bold, color)
@@ -131,7 +171,7 @@ class _Doc(FPDF):
         y_label_end = self.get_y()
         self.set_xy(x0 + label_w, y0)
         self.font(11.5, bold=True)
-        self.multi_cell(self.w - self.r_margin - x0 - label_w, 6.4, value, new_x="LMARGIN", new_y="NEXT")
+        self.multi_cell(self.w - self.r_margin - x0 - label_w, 6.4, value, align="L", new_x="LMARGIN", new_y="NEXT")
         if note:
             self.set_x(x0 + label_w)
             self.font(8.5, color=MUTED)
@@ -158,9 +198,7 @@ class _Doc(FPDF):
 def _date_text(d: date | None, lang: str) -> str:
     if not d:
         return "—"
-    months = P.OD_MONTHS if lang == "od" else P.HI_MONTHS
-    wds = P.OD_WEEKDAYS if lang == "od" else P.HI_WEEKDAYS
-    return f"{d.day} {months[d.month - 1]} {d.year} ({wds[d.weekday()]})"
+    return f"{P.date_text(d, lang, with_year=True)} ({P.weekday_text(d, lang)})"
 
 
 def _dt_text(iso: str, lang: str) -> str:
@@ -168,8 +206,7 @@ def _dt_text(iso: str, lang: str) -> str:
         dt = datetime.fromisoformat(iso)
     except (TypeError, ValueError):
         return iso or "—"
-    months = P.OD_MONTHS if lang == "od" else P.HI_MONTHS
-    return f"{dt.day} {months[dt.month - 1]} {dt.year}, {dt:%H:%M} (IST)"
+    return f"{P.date_text(dt.date(), lang, with_year=True)}, {dt:%H:%M} (IST)"
 
 
 def _names_text(names: list[dict], lang: str) -> str:
@@ -177,7 +214,7 @@ def _names_text(names: list[dict], lang: str) -> str:
     for n in names or []:
         rel = n.get("rel")
         if rel:
-            rel = P.REL_OD.get(rel, rel) if lang == "od" else rel
+            rel = P.REL.get(lang, {}).get(rel, rel)  # the relation in the call's language (kept as a Hindi word)
             parts.append(f"{n['name']} ({rel})")
         else:
             parts.append(n["name"])
@@ -187,7 +224,7 @@ def _names_text(names: list[dict], lang: str) -> str:
 def _state_text(state: str | None, lang: str) -> str:
     if not state:
         return "—"
-    return (STATE_OD if lang == "od" else STATE_HI).get(state, state)
+    return STATES.get(lang, STATE_HI).get(state, state)
 
 
 def _boxes(doc: _Doc, left_label: str, right_label: str, under_right: str | None = None):
@@ -216,6 +253,61 @@ def _boxes(doc: _Doc, left_label: str, right_label: str, under_right: str | None
         doc.cell(right_w, 6, under_right, new_x="LMARGIN", new_y="NEXT")
 
 
+def _qr(doc: _Doc, url: str, x: float, y: float, size: float):
+    """The QR code as vector squares, so it stays sharp when printed or zoomed."""
+    import segno
+
+    rows = [list(r) for r in segno.make(url, error="m", micro=False).matrix_iter(scale=1, border=0)]
+    m = size / len(rows)
+    doc.set_fill_color(*INK)
+    for r, row in enumerate(rows):
+        c = 0
+        while c < len(row):
+            if not row[c]:
+                c += 1
+                continue
+            start = c
+            while c < len(row) and row[c]:
+                c += 1
+            # one bar per run of dark squares; a hair taller so no white seams show between rows
+            doc.rect(x + start * m, y + r * m, (c - start) * m, m + 0.03, style="F")
+
+
+SEAL_H = 34  # height of the "check this receipt" strip, in mm
+
+
+def _seal_strip(doc: _Doc, verify: dict, rid: str, title: str | None = None, title_en: str = "Check this receipt",
+                bottom: bool = True):
+    """QR code + fingerprint at the foot of the page, just above the footer (or right here if not `bottom`)."""
+    t = L[doc.lang]
+    x0, w = doc.l_margin, doc.w - doc.l_margin - doc.r_margin
+    y = max(doc.get_y() + 3, doc.h - 16 - 2 - SEAL_H) if bottom else doc.get_y() + 3
+    doc.set_draw_color(*LINE)
+    doc.set_line_width(0.3)
+    doc.rect(x0, y, w, SEAL_H, style="D", round_corners=True, corner_radius=2.5)
+    q = SEAL_H - 7
+    _qr(doc, verify["url"], x0 + 3.5, y + 3.5, q)  # white all round: the quiet zone scanners need
+    tx = x0 + q + 9
+    tw = x0 + w - tx - 3
+    doc.set_xy(tx, y + 2.2)
+    doc.font(11, bold=True)
+    doc.cell(tw, 6, f"{title or t['v_title']} · {title_en}", new_x="LMARGIN", new_y="NEXT")
+    doc.set_x(tx)
+    doc.font(8.6, color=MUTED)
+    doc.multi_cell(tw, 4.3, t["v_how"], new_x="LMARGIN", new_y="NEXT")
+    doc.set_xy(tx, doc.get_y() + 0.8)
+    doc.font(9, color=MUTED)
+    label = f"{t['v_code']} (SHA-256):  "
+    doc.cell(doc.get_string_width(label) + 1, 7, label)
+    doc.set_font("Latn", "B", 13)
+    doc.set_text_color(*INK)
+    doc.cell(0, 7, verify["code"], new_x="LMARGIN", new_y="NEXT")
+    doc.set_x(tx)
+    doc.font(7.6, color=MUTED)
+    doc.multi_cell(tw, 3.8, t["v_type"].format(url=f"{verify['base']}/v") + "  ·  " +
+                   t["v_line"].format(n=verify["line"]) + f"  ·  {rid}", new_x="LMARGIN", new_y="NEXT")
+
+
 def _footer(doc: _Doc, text: str, rid: str):
     doc.set_y(-16)
     doc.font(8, color=MUTED)
@@ -234,8 +326,10 @@ def _thumbnail(pdf_path: Path, png_path: Path, width_px: int = 720):
         pdf.close()
 
 
-def make_application(rec: dict, out_dir: Path) -> dict:
-    lang = rec.get("lang") if rec.get("lang") in ("hi", "od") else "hi"
+@_one_at_a_time
+def make_application(rec: dict, out_dir: Path, verify: dict | None = None) -> dict:
+    """`verify`: the receipt's check address and fingerprint (see main._verify_info), printed as a QR code."""
+    lang = P.norm_lang(rec.get("lang"))
     t = L[lang]
     out_dir.mkdir(parents=True, exist_ok=True)
     doc = _Doc(lang)
@@ -272,6 +366,8 @@ def make_application(rec: dict, out_dir: Path) -> dict:
         except Exception:  # noqa: BLE001 - a bad photo must not stop the receipt
             pass
     _boxes(doc, t["sign"], t["stamp"], t["receiver"])
+    if verify:
+        _seal_strip(doc, verify, rec["id"])
     _footer(doc, t["footer"], rec["id"])
     pdf_path = out_dir / f"{rec['id']}-aavedan.pdf"
     png_path = out_dir / f"{rec['id']}-aavedan.png"
@@ -280,8 +376,9 @@ def make_application(rec: dict, out_dir: Path) -> dict:
     return {"application_pdf": str(pdf_path), "application_png": str(png_path)}
 
 
-def make_allowance(rec: dict, out_dir: Path, settings: dict) -> dict:
-    lang = rec.get("lang") if rec.get("lang") in ("hi", "od") else "hi"
+@_one_at_a_time
+def make_allowance(rec: dict, out_dir: Path, settings: dict, verify: dict | None = None) -> dict:
+    lang = P.norm_lang(rec.get("lang"))
     t = L[lang]
     out_dir.mkdir(parents=True, exist_ok=True)
     doc = _Doc(lang)
@@ -307,7 +404,8 @@ def make_allowance(rec: dict, out_dir: Path, settings: dict) -> dict:
     doc.row(t["due"], _date_text(due, lang))
     no_calls = [c for c in rec.get("checkins") or [] if c.get("answer") == "no"]
     if no_calls:
-        doc.row(t["a_check"], "; ".join(t["a_check_val"].format(t=_dt_text(c["t"], lang)) for c in no_calls))
+        doc.row(t["a_check"], "\n".join(t["a_check_val"].format(t=_dt_text(c["t"], lang)) +
+                                        (t["demo_tag"] if c.get("demo_date") else "") for c in no_calls))
     union = settings.get("union", {})
     block = settings.get("block_office", {})
     doc.row(t["a_help"], f"{union.get('name', '')}: {union.get('phone', '')}\n{block.get('name', '')}: "
@@ -317,6 +415,8 @@ def make_allowance(rec: dict, out_dir: Path, settings: dict) -> dict:
     doc.font(9.5, color=(120, 53, 15))
     doc.multi_cell(0, 5.4, t["a_note"], fill=True, new_x="LMARGIN", new_y="NEXT", padding=2)
     _boxes(doc, t["sign"], t["a_stamp"])
+    if verify and doc.get_y() + 3 + SEAL_H <= doc.h - 18:
+        _seal_strip(doc, verify, rec["id"], title=t["v_of"].format(rid=rec["id"]), title_en="Check the original receipt")
     _footer(doc, t["footer"], rec["id"])
     pdf_path = out_dir / f"{rec['id']}-bhatta.pdf"
     doc.output(str(pdf_path))

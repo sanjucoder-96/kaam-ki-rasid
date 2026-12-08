@@ -1,8 +1,9 @@
-"""Readable Latin spelling of Devanagari / Odia names for subtitles and the dashboard.
+"""Readable Latin spelling of Devanagari / Odia / Telugu / Kannada names for subtitles and the dashboard.
 
 Simple rule-based transliteration with Hindi schwa deletion (रामपुर -> Rampur,
-रमेश -> Ramesh, कमला -> Kamla). Good enough for display; the original script is what
-gets stored and printed on the application.
+रमेश -> Ramesh, कमला -> Kamla). Telugu and Kannada words keep their final vowel
+(సునీత -> Sunita, ರಾಮಪುರ -> Ramapura, రామాపురం -> Ramapuram). Good enough for display;
+the original script is what gets stored and printed on the application.
 """
 from __future__ import annotations
 
@@ -111,11 +112,37 @@ def _render(syls: list[_Syl]) -> str:
     return "".join(out)
 
 
+# Telugu (U+0C00) and Kannada (U+0C80) follow Devanagari's layout (U+0900), so a word is shifted onto Devanagari
+# and read with its tables, plus the short e / o that Hindi lacks. These words are not shortened (no schwa
+# deletion), and a final ం / ಂ is "m".
+_DRAVIDIAN = {"\u0c00": 0x0C00, "\u0c80": 0x0C80}
+_DRAV_CONS = {**_DEVA_CONS, "ऱ": "r", "ऴ": "l"}
+_DRAV_VOWELS = {**_DEVA_VOWELS, "ऎ": "e", "ऒ": "o"}
+_DRAV_MATRAS = {**_DEVA_MATRAS, "ॆ": "e", "ॊ": "o"}
+
+
+def _dravidian_base(word: str) -> int | None:
+    for c in word:
+        if "\u0c00" <= c <= "\u0c7f":
+            return 0x0C00
+        if "\u0c80" <= c <= "\u0cff":
+            return 0x0C80
+    return None
+
+
 def _word(word: str) -> str:
     if any("ऀ" <= c <= "ॿ" for c in word):
         syls = _syllables(word, _DEVA_CONS, _DEVA_NUKTA_CONS, _DEVA_VOWELS, _DEVA_MATRAS)
     elif any("଀" <= c <= "୿" for c in word):
         syls = _syllables(word, _ODIA_CONS, _ODIA_NUKTA_CONS, _ODIA_VOWELS, _ODIA_MATRAS)
+    elif (base := _dravidian_base(word)) is not None:
+        word = unicodedata.normalize("NFC", word)  # composed vowel signs (ై, ೀ, ೋ) shift onto single Hindi signs
+        deva = "".join(chr(ord(c) - base + 0x0900) if base <= ord(c) < base + 0x80 else c for c in word)
+        syls = _syllables(deva, _DRAV_CONS, _DEVA_NUKTA_CONS, _DRAV_VOWELS, _DRAV_MATRAS)
+        out = _render(syls)
+        if syls and syls[-1].nasal and out.endswith("n"):
+            out = out[:-1] + "m"
+        return out
     else:
         return word
     _schwa_delete(syls)

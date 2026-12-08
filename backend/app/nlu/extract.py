@@ -10,30 +10,30 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from .dates import DateHit, find_bare_day, find_date, month_of, weekday_of
-from .lexicon import (CARD_WORDS, CONJ, COPULA, DASH_WORDS, DAY_UNIT_WORDS, DELETE_OBJECT, DELETE_VERB, DIGIT_WORDS,
-                      FIELD_MENTIONS, FROM_WORDS, JC_FILLER, JOB_CARD_ANCHOR, LETTER_NAMES, MONTH_UNIT_WORDS, NAME_WORDS,
-                      NO_WORDS, NOTHING_PHRASES, NUMBER_WORD, NUMBER_WORDS, OFF_TOPIC, ORDINAL_WORDS, POSSESSIVES,
-                      RELATIONS, SELF_PRONOUNS, SENSITIVE, SLASH_WORDS, SPEAKING, STATE_CODES, STOPWORDS,
-                      VILLAGE_WORDS,
-                      WEEK_UNIT_WORDS, YES_STRONG, YES_WEAK)
-from .normalize import Token, detect_script_language, tokenize
-from .numbers import is_number_token, parse_number_at
+from .lexicon import (ALSO_WORDS, CARD_WORDS, CONJ, COPULA, DASH_WORDS, DAY_UNIT_WORDS, DELETE_OBJECT, DELETE_VERB,
+                      DIGIT_WORDS, FIELD_MENTIONS, FROM_WORDS, JC_FILLER, JOB_CARD_ANCHOR, LANG_IN, LANG_VERBS,
+                      LANG_WORDS, LETTER_NAMES, MONTH_UNIT_WORDS, NAME_WORDS, NEG_ENDINGS, NO_WORDS, NOTHING_PHRASES,
+                      NUMBER_WORD, OFF_TOPIC, ORDINAL_WORDS, POSSESSIVES, REFUSE_PHRASES, RELATIONS, SELF_NO_COPULA,
+                      SELF_PRONOUNS, SENSITIVE, SLASH_WORDS, SPEAKING, STATE_CODES, STOP_FIRM, STOP_OBJECT, STOP_SOFT,
+                      STOP_VERB, STOPWORDS, TO_PERSON, VILLAGE_WORDS, WEEK_UNIT_WORDS, YES_STRONG, YES_WEAK)
+from .normalize import Token, detect_script_language, key, stems, tokenize
+from .numbers import is_number_token, parse_number_at, word_value
 
-_ODIA_SUFFIXES = ("ରୁ", "ରେ", "ର", "କୁ", "ଟି", "ଟା")
 _TO = {"ko", "को", "ke", "के", "କୁ", "ku"}
-_ALSO = {"bhi", "भी", "ବି"}
+_ALSO = ALSO_WORDS
 _INTERJECTIONS = {"अरे", "हाँ", "हां", "जी", "ji", "arre", "are", "achha", "अच्छा", "ok", "okay", "ओके"}
-
-
-def _base(k: str) -> str:
-    for suf in _ODIA_SUFFIXES:
-        if k.endswith(suf) and len(k) > len(suf) + 1:
-            return k[: -len(suf)]
-    return k
+# "సునీతకు" / "ಸುನೀತಾಗೆ" (to Sunita): the name without the "to"
+_DATIVE = tuple(key(w) for w in ("కు", "ಗೆ"))
 
 
 def _in(k: str, s: set[str]) -> bool:
-    return k in s or _base(k) in s
+    return k in s or any(b in s for b in stems(k))
+
+
+def _rel_of(k: str) -> str | None:
+    if k in RELATIONS:
+        return RELATIONS[k]
+    return next((RELATIONS[b] for b in stems(k) if b in RELATIONS), None)
 
 
 @dataclass
@@ -49,10 +49,12 @@ class Extraction:
     yes_no: str | None = None                # "yes" | "no"
     nothing_wrong: bool = False
     delete_request: bool = False
+    stop_calls: bool = False                 # "ab call mat karo"
     sensitive: bool = False
     off_topic: bool = False
     mentions: set[str] = field(default_factory=set)
-    script_lang: str | None = None           # "hi" | "od" | "latin" | "other"
+    script_lang: str | None = None           # "hi" | "od" | "te" | "kn" | "latin" | "other" (never switches the call)
+    lang_request: str | None = None          # the caller asked for a language: "Telugu lo matladandi" -> "te"
     tokens: list[Token] = field(default_factory=list)
 
     def found(self) -> dict:
@@ -71,11 +73,12 @@ def _is_name_token(t: Token) -> bool:
         return False
     if not any(c.isalpha() for c in t.surface):
         return False
-    if (k in STOPWORDS or k in NUMBER_WORDS or k in ORDINAL_WORDS or k in RELATIONS or k in NAME_WORDS
-            or _in(k, VILLAGE_WORDS) or k in YES_STRONG or k in NO_WORDS or k in DAY_UNIT_WORDS
+    if (k in STOPWORDS or word_value(k) is not None or k in ORDINAL_WORDS or _rel_of(k) or k in NAME_WORDS
+            or _in(k, VILLAGE_WORDS) or k in YES_STRONG or k in NO_WORDS or _in(k, DAY_UNIT_WORDS)
             or k in CONJ or k in COPULA or k in POSSESSIVES or k in SELF_PRONOUNS or k in SENSITIVE
             or k in OFF_TOPIC or k in JOB_CARD_ANCHOR or k in CARD_WORDS or k in NUMBER_WORD
-            or k in _INTERJECTIONS or k in WEEK_UNIT_WORDS or k in MONTH_UNIT_WORDS):
+            or k in _INTERJECTIONS or _in(k, WEEK_UNIT_WORDS) or _in(k, MONTH_UNIT_WORDS) or k in LANG_WORDS
+            or k in TO_PERSON or k in _ALSO or k in FROM_WORDS or k.endswith(NEG_ENDINGS)):
         return False
     if month_of(t) or weekday_of(t) is not None:
         return False
@@ -86,6 +89,8 @@ def _collect(tokens: list[Token], i: int, used: set[int], max_len: int = 3) -> l
     out: list[int] = []
     j = i
     while j < len(tokens) and len(out) < max_len and j not in used and _is_name_token(tokens[j]):
+        if out and tokens[j].brk:  # "रमेश, सुनीता" is two people
+            break
         out.append(j)
         j += 1
     return out
@@ -95,6 +100,21 @@ def _surface(tokens: list[Token], idxs: list[int]) -> str:
     return " ".join(tokens[i].surface for i in idxs)
 
 
+def _person(tokens: list[Token], idxs: list[int]) -> str:
+    """A name as said, without a Telugu/Kannada "to" glued on ("సునీతకు" -> "సునీత")."""
+    words = [tokens[i].surface for i in idxs]
+    last = words[-1]
+    for suf in _DATIVE:
+        if key(last).endswith(suf) and len(last) - len(suf) >= 3 and last[0] >= "ఀ":
+            words[-1] = last[: -len(suf)].rstrip("‌")
+            break
+    return " ".join(words)
+
+
+def _dative(tok: Token) -> bool:
+    return tok.surface[:1] >= "ఀ" and tok.key.endswith(_DATIVE)
+
+
 def _skip(tokens: list[Token], j: int, words: set[str]) -> int:
     while j < len(tokens) and tokens[j].key in words:
         j += 1
@@ -102,7 +122,7 @@ def _skip(tokens: list[Token], j: int, words: set[str]) -> int:
 
 
 _LINK_SKIP = {"ka", "ki", "ke", "का", "की", "के", "hai", "है", "naam", "नाम", "ର", "ହେଉଛି", "ଅଟେ", "is", ":",
-              "ନାମ", "ନାଂ", "ji", "जी"}
+              "ନାମ", "ନାଂ", "ji", "जी"} | {key(w) for w in ("పేరు", "ಹೆಸರು", "అని", "ಅಂತ")}
 
 
 # ---------------------------------------------------------------- job card
@@ -235,7 +255,7 @@ def _find_names(tokens: list[Token], used: set[int]) -> tuple[list[dict], set[in
     def add(idxs: list[int], rel: str | None):
         if not idxs:
             return
-        nm = _surface(tokens, idxs)
+        nm = _person(tokens, idxs)
         if any(x["name"] == nm for x in names):
             return
         names.append({"name": nm, "rel": rel})
@@ -251,7 +271,7 @@ def _find_names(tokens: list[Token], used: set[int]) -> tuple[list[dict], set[in
             back = [tokens[b].key for b in range(max(0, i - 3), i)]
             if any(_in(b, VILLAGE_WORDS) for b in back):
                 continue
-            rel = next((RELATIONS[b] for b in reversed(back) if b in RELATIONS), None)
+            rel = next((_rel_of(b) for b in reversed(back) if _rel_of(b)), None)
             j = _skip(tokens, i + 1, _LINK_SKIP)
             add(_collect(tokens, j, used | taken), rel)
         # "main Ramesh hoon", "हम रमेश बानी", "ମୁଁ ରମେଶ"
@@ -261,30 +281,37 @@ def _find_names(tokens: list[Token], used: set[int]) -> tuple[list[dict], set[in
             if not idxs:
                 continue
             nxt = tokens[idxs[-1] + 1].key if idxs[-1] + 1 < n else None
-            if nxt is None or nxt in COPULA or nxt in SPEAKING or nxt in CONJ or nxt in {"ji", "जी"}:
+            # "मैं सीता देवी, जॉब कार्ड ..." (but not "मैं रामपुर, बिहार से बोल रहा हूँ")
+            pause = nxt is not None and tokens[idxs[-1] + 1].brk and not any(
+                tokens[x].key in FROM_WORDS for x in range(idxs[-1] + 1, min(n, idxs[-1] + 4)))
+            if nxt is None or nxt in COPULA or nxt in SPEAKING or nxt in CONJ or nxt in {"ji", "जी"} or pause:
                 add(idxs, None)
+            elif k in SELF_NO_COPULA and nxt not in FROM_WORDS and not _in(nxt, VILLAGE_WORDS):
+                add(idxs, None)  # "నేను రమేష్, నాకు పని కావాలి": no "hoon" in Telugu or Kannada
         # "Ramesh bol raha hoon"
         elif k in SPEAKING and i > 0:
             idxs = []
             b = i - 1
             while b >= 0 and len(idxs) < 2 and b not in used and _is_name_token(tokens[b]):
                 idxs.insert(0, b)
+                if tokens[b].brk:
+                    b -= 1
+                    break
                 b -= 1
             if idxs and (b < 0 or tokens[b].key in SELF_PRONOUNS or tokens[b].key in FROM_WORDS):
                 add(idxs, None)
-        # "meri patni Sunita", "बेटा राजू"
-        elif k in RELATIONS:
-            j = _skip(tokens, i + 1, {"ka", "ki", "ke", "का", "की", "के", "naam", "नाम", "ର", "ନାମ"})
-            add(_collect(tokens, j, used | taken, max_len=2), RELATIONS[k])
+        # "meri patni Sunita", "बेटा राजू", "నా భార్య పేరు సునీత", "ನನ್ನ ಹೆಂಡತಿಯ ಹೆಸರು ಸುನೀತಾ"
+        elif _rel_of(k):
+            j = _skip(tokens, i + 1, {"ka", "ki", "ke", "का", "की", "के", "naam", "नाम", "ର", "ନାମ"} | _LINK_SKIP)
+            add(_collect(tokens, j, used | taken, max_len=2), _rel_of(k))
         # "mujhe aur Sunita ko"
         elif k in CONJ and i > 0:
             idxs = _collect(tokens, i + 1, used | taken, max_len=2)
             if idxs:
                 after = tokens[idxs[-1] + 1].key if idxs[-1] + 1 < n else None
                 before = tokens[i - 1].key
-                prev_is_person = before in {"mujhe", "मुझे", "hamko", "हमको", "humko", "हमके", "मोके", "ମୋତେ"} or (
-                    (i - 1) in taken)
-                if prev_is_person and (after in _TO or after is None or after in CONJ):
+                prev_is_person = before in TO_PERSON or ((i - 1) in taken)
+                if prev_is_person and (after in _TO or after is None or after in CONJ or _dative(tokens[idxs[-1]])):
                     add(idxs, None)
     return names, taken
 
@@ -336,6 +363,9 @@ def _content_chunks(tokens: list[Token], used: set[int]) -> list[list[int]]:
     chunks, cur = [], []
     for i, t in enumerate(tokens):
         if i not in used and _is_name_token(t):
+            if cur and t.brk:
+                chunks.append(cur)
+                cur = []
             cur.append(i)
         else:
             if cur:
@@ -379,13 +409,15 @@ def _find_days(tokens: list[Token], used: set[int], target: str | None) -> tuple
 def classify_yes_no(tokens: list[Token]) -> str | None:
     keys = [t.key for t in tokens]
     for i, k in enumerate(keys):
+        if any(tuple(keys[i:i + len(p)]) == p for p in REFUSE_PHRASES):
+            return "no"  # "रहने दो", "cancel", "ବାଦ୍ ଦିଅ", "వదిలేయండి", "ಬಿಟ್ಟುಬಿಡಿ": a polite no
         if k in YES_STRONG:
             nxt = keys[i + 1] if i + 1 < len(keys) else None
             if nxt in NO_WORDS and k not in {"haan", "हां", "हा", "ha", "han", "haa", "ହଂ"}:
                 return "no"
             return "yes"
-        if k in NO_WORDS:
-            return "no"
+        if k in NO_WORDS or (k.endswith(NEG_ENDINGS) and k[:1] >= "ఀ"):
+            return "no"  # "దొరకలేదు" (didn't get), "ಸಿಕ್ಕಿಲ್ಲ" (didn't get), "ಮಾಡಬೇಡಿ" (don't)
     if any(k in YES_WEAK for k in keys):
         return "yes"
     return None
@@ -405,15 +437,55 @@ def _delete_request(keys: list[str]) -> bool:
     return False
 
 
+def _stop_calls(keys: list[str]) -> bool:
+    """'call mat karo', 'phone band karo', 'call nahi chahiye', 'ଫୋନ୍ କରନ୍ତୁ ନାହିଁ'."""
+    for i, k in enumerate(keys):
+        if k in STOP_OBJECT:
+            window = keys[i + 1: i + 4]
+            if any(w in STOP_FIRM for w in window):
+                return True
+            if any(w in STOP_SOFT for w in window) and any(w in STOP_VERB for w in window):
+                return True
+    return False
+
+
+def _lang_word(k: str) -> str | None:
+    if k in LANG_WORDS:
+        return LANG_WORDS[k]
+    for b in stems(k):
+        if b in LANG_WORDS:
+            return LANG_WORDS[b]
+    return None
+
+
+def lang_request(tokens: list[Token]) -> str | None:
+    """'Telugu lo matladandi', 'తెలుగులో మాట్లాడండి', 'ಕನ್ನಡದಲ್ಲಿ ಮಾತಾಡಿ', 'हिंदी में बोलिए', 'ଓଡ଼ିଆରେ କୁହନ୍ତୁ',
+    or just 'Kannada' / 'Telugu please': the caller asks for a language. A language word inside a longer
+    answer ("मेरा गाँव कन्नड़ है") is not a request."""
+    keys = [t.key for t in tokens]
+    for i, k in enumerate(keys):
+        code = _lang_word(k)
+        if not code:
+            continue
+        glued = k not in LANG_WORDS  # "తెలుగులో", "ಕನ್ನಡದಲ್ಲಿ", "ଓଡ଼ିଆରେ"
+        near = keys[max(0, i - 1): i + 3]
+        if (glued or len(keys) <= 3 or any(w in LANG_IN for w in near)) and (
+                len(keys) <= 3 or any(w in LANG_VERBS for w in keys)):
+            return code
+    return None
+
+
 # ---------------------------------------------------------------- main entry
 def extract(text: str, today: date, target: str | None = None) -> Extraction:
     tokens = tokenize(text)
     keys = [t.key for t in tokens]
     ex = Extraction(tokens=tokens)
     ex.script_lang = detect_script_language(text)
+    ex.lang_request = lang_request(tokens)
     ex.yes_no = classify_yes_no(tokens)
     ex.nothing_wrong = any(_has_phrase(keys, p) for p in NOTHING_PHRASES)
     ex.delete_request = _delete_request(keys)
+    ex.stop_calls = _stop_calls(keys)
     ex.sensitive = any(k in SENSITIVE for k in keys)
     ex.off_topic = any(k in OFF_TOPIC for k in keys)
     for f, words in FIELD_MENTIONS.items():
@@ -458,6 +530,14 @@ def extract(text: str, today: date, target: str | None = None) -> Extraction:
     if target == "village" and not ex.village and chunks:
         ex.village = _surface(tokens, chunks[0][:3])
     if target == "names" and not ex.names and chunks:
-        ex.names = [{"name": _surface(tokens, c[:3]), "rel": None} for c in chunks]
+        ex.names = [{"name": _person(tokens, c[:3]), "rel": None} for c in chunks]
         ex.names_append = any(k in _ALSO for k in keys)
+    elif target == "names" and ex.names:
+        listed = set(nspan)  # "मेरा नाम रमेश, सुनीता": more names after a comma
+        for c in chunks:
+            if tokens[c[0]].brk and c[0] - 1 in listed:
+                nm = _person(tokens, c[:3])
+                if all(x["name"] != nm for x in ex.names):
+                    ex.names.append({"name": nm, "rel": None})
+                listed.update(c)
     return ex
