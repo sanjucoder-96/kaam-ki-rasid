@@ -74,7 +74,7 @@ Kaam Ki Rasid sits on the worker's side of the counter. The worker speaks, and t
 •  *A call keeps its language.* An answer in another script is understood but never switches the call. Only the worker asking (“Telugu lo matladandi”, “ಕನ್ನಡದಲ್ಲಿ ಮಾತಾಡಿ”) or the helper's language menu changes it.
 •  *Numbers and dates as people say them.* “chaudah”, “fourteen”, “चौदह”, “ଚଉଦ”, “పద్నాలుగు”, “ಹದಿನಾಲ್ಕು” and “14” are all 14. “agle Somvar” and “पहली दिसंबर” become exact dates.
 •  *The law's dates in plain code.* 1–125 days, the 15-day due date, each state's farm-season pause and the unemployment-allowance request, then every later clock in the Act (allowance payment, complaint, appeal, wages) on a timeline, with draft letters where the worker needs one.
-•  *Paper the panchayat can stamp.* A one-page application in Devanagari, Odia, Telugu or Kannada with a box for the dated stamp. Once the helper enters the stamp date, the 15 days count from it.
+•  *Paper the panchayat can stamp.* A one-page application in Devanagari, Odia, Telugu or Kannada with a box for the dated stamp. The helper enters the official receipt date to replace the provisional call date.
 •  *What happens at the counter.* “पंचायत ने आवेदन नहीं लिया” on a check-in gets the law and, on a yes, the same application for the block Programme Officer plus a refusal complaint. “कार्ड मुखिया जी के पास है” no longer ends the call: the worker leaves with a dated receipt, the helper adds the number later, and a letter asks the block office to return the card. The allowance is said in rupees (“at least 1050 rupees”), worked out from the state's wage rate.
 
 ### Working product
@@ -116,7 +116,7 @@ The [pitch deck](docs/Kaam-Ki-Rasid-pitch-deck.pdf) covers the market, the cost 
 | 🌾 *Farm-season pause check* | State comes from the job-card prefix (BH / JH / OR / AP / TS / KN), or from the call's language when there is no job card. If the start date falls inside a pause window, the agent offers the day after the pause ends |
 | 🧾 *Never-reused receipts* | Audio, transcript, fields, exact IST time and a receipt ID like KKR-0001 that is never reused |
 | 📄 *Stamp-ready application* | One-page PDF in Devanagari, Odia, Telugu or Kannada with a blank box for the panchayat's dated stamp, a preview of the page, and an upload for a photo of the stamped copy |
-| ⏳ *Legal deadline in plain code* | Due date = the later of (request date + 15 days) and the start date, with a countdown. Computed in rules.py, never by a model |
+| ⏳ *Legal deadline in plain code* | Allocation deadline = 15 days after the later of the official application receipt date and the requested start date. Until official acknowledgment, use the call date as a provisional substitute. Computed in rules.py, never by a model |
 | 📞 *Check-in calls* | Calls 5 days before and on the due date, then at each later deadline (simulated in the browser, or real ones on the phone line). On “haan” the days worked are logged (green) |
 | ⚖️ *Allowance draft, only on a yes* | No work by the due date → the receipt turns red and the agent asks once: “Kya hum aapke liye bhatte ka aavedan aur shikayat ki chitthi bana dein?” Only “haan” drafts them. “Na”, “rehne do”, cancel, silence or hanging up drafts nothing, and the agent gives the union and block-office numbers. The agent says only what the worker may be entitled to |
 | ⏰ *Every clock in the Act* | After the due date the app keeps time on the rest of the law: the allowance is paid within 15 days of falling due (Sec. 11), a complaint is looked into within 7 working days and resolved within 15 or goes up a level by itself (Sch. I para 28), an appeal is filed within 45 days and decided within 30, and wages are paid within 15 days of the muster roll closing, with 0.05% a day compensation after day 16 (Sch. II para 6). The complaint and wage clocks each get a check-in call, and every date shows on the receipt's timeline. A complaint letter is drafted only if the worker says “haan” to it. “No” at the 15-day check drafts a letter to the district level, “no” at the wage check drafts a wage claim, and an appeal can be drafted from the dashboard. Every letter is marked DRAFT for the union to check, with the legal basis printed on it |
@@ -177,7 +177,7 @@ sequenceDiagram
     B-->>W: read-back with weekday · Sahi hai?
     W->>B: haan
     B->>R: validate · pause window · due date
-    R-->>B: due = later of (request + 15 days, start)
+    R-->>B: due = later of (official receipt, requested start) + 15 days
     opt start date inside a farm-season pause
         B-->>W: offer the day after the pause ends
         W->>B: haan
@@ -396,7 +396,7 @@ Agent lines are spoken in the call's language (Hindi below; Odia, Telugu and Kan
 | **Misheard input** | Nothing is guessed. Only what was said is filled in, and a correction changes only that field. |
 | **Silence** | After 8 s with no speech the question is repeated once. After a second silence the call ends and nothing is saved; the agent asks the caller to call again. A “call us back” text is noted in the SMS outbox for the helper (the prototype sends no SMS). The presenter's **Hold** key (H) stops the 8 s clock while they talk to the room. |
 | **“Samajh nahi aaya” / “phir se boliye”** | Never a “no”, a name or a village, in any of the four languages or in Hinglish. The agent says “Koi baat nahi, aasaan shabdon mein poochhte hain” and asks again more simply, or repeats the question. Confused twice at consent: “Abhi kuch bhi save nahi hua”, with the union's number. Confused twice at a check-in: nothing on the receipt changes and the helper sees a callback request. |
-| **“Kaam mila par paisa nahi mila”** | At a check-in this is a yes for the work, not a “no work”. The days are asked, and the unpaid wages are noted on the receipt with a callback for the helper, who adds the muster roll date for a wage-delay claim. “Paisa nahi mila” alone gets one plain question first: “kya aapko kaam mila?” |
+| **“Kaam mila par paisa nahi mila”** | The check-in records work and asks how many days were worked. It creates a separate unpaid-wages draft and asks for helper follow-up. The helper can add the actual muster closure and confirmed unpaid balance. A compensation estimate also requires a dated nonpayment report. “Paisa nahi mila” alone prompts “kya aapko kaam mila?” |
 | **Slow Sarvam or LLM** | Sarvam's speech gets 6 s; then the browser's voice reads the line, or the question is asked again at once if a recording couldn't be transcribed (it used to wait 25 s). The LLM runs only when the rules miss, for at most 8 s (2 s on the phone). |
 | **Twilio trial's 10-step limit** | Twilio cuts a trial call off at its 10th step. A clean Hindi call takes 6. By step 8 (`PHONE_MAX_STEPS`) the agent says the call has to end, saves an incomplete request with a callback for the helper (or keeps the receipt it already made), and reads the receipt number twice. Before consent nothing is saved. |
 | **Off-topic or unsupported language** | Explains what the service does and gives the union's number. |

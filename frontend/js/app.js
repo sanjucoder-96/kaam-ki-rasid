@@ -48,7 +48,7 @@ const STEP_LABEL = {
 const STEP_MARK = { done: '✓', late: '!', next: '', later: '' };
 const LETTER_NAME = {
   grievance: ['शिकायत', 'Complaint letter'], escalation: ['ज़िला स्तर', 'Letter to the district'],
-  appeal: ['अपील', 'Appeal'], wages: ['मज़दूरी', 'Wage claim'],
+  appeal: ['अपील', 'Appeal'], wages: ['मज़दूरी', 'Unpaid-wages complaint'],
   refusal: ['मना करने की शिकायत', 'Refusal complaint'], ombudsperson: ['लोकपाल', 'Letter to the Ombudsperson'],
   card_return: ['जॉब कार्ड वापसी', 'Return-the-card letter'],
 };
@@ -871,24 +871,25 @@ function checkinButtons(r) {
   }).join('');
 }
 
-// v1.6.0: what happened to the paper at the panchayat: stamped (the 15 days count from the stamp date), refused, or
+// v1.6.0: what happened to the paper at the panchayat: stamped (the official receipt date replaces the provisional call date), refused, or
 // neither yet (the due date counted from the call is provisional). Each change is a line in the record book.
 function applicationHTML(r) {
-  if (r.status === 'work_given') return '';
+  const workGiven = r.status === 'work_given';
   const c = r.case || {};
   const st = c.application?.stamped_on;
   const ref = c.refused?.on;
   const field = (label, name, value) => `<label>${label}<input class="input mono" type="date" name="${name}" value="${esc(value || '')}" data-was="${esc(value || '')}"></label>`;
-  const state = st ? `stamped ${fmtDateShort(st)} · the 15 days count from it`
+  const state = st ? `official receipt date ${fmtDateShort(st)}`
     : ref ? `refused ${fmtDateShort(ref)}${c.refused.via === 'voice' ? ' (said on a check-in call)' : ''}`
       : 'not stamped yet · due date provisional';
   // v1.6.1: before the due date the letter to the Ombudsperson is about a refusal (nothing is late yet)
-  const late = r.display_status === 'overdue' || ref || (c.grievance?.filed_on && r.days_left != null && r.days_left < 0);
+  const late = !workGiven && (r.display_status === 'overdue' || ref ||
+    (c.grievance?.filed_on && r.days_left != null && r.days_left < 0));
   return `<details class="case-form"${ref && !st ? ' open' : ''}><summary>Application at the panchayat <small>${esc(state)}</small></summary>
     <form data-case="${esc(r.id)}">
       ${field('Dated receipt (stamp) on', 'stamped_on', st)}${field('Refused on', 'refused_on', ref)}
       <button class="btn btn-ink btn-sm" type="submit">Save</button>
-      ${ref ? `<button class="btn btn-line btn-sm" type="button" data-letter="refusal" data-rid="${esc(r.id)}">Draft block-office application + refusal complaint</button>` : ''}
+      ${ref && !workGiven ? `<button class="btn btn-line btn-sm" type="button" data-letter="refusal" data-rid="${esc(r.id)}">Draft block-office application + refusal complaint</button>` : ''}
       ${late ? `<button class="btn btn-line btn-sm" type="button" data-letter="ombudsperson" data-rid="${esc(r.id)}">Draft letter to the Ombudsperson</button>` : ''}
     </form></details>`;
 }
@@ -905,10 +906,12 @@ function caseHTML(r) {
   const form = showForm ? `<details class="case-form"><summary>${work ? 'Wage dates' : 'Complaint dates'} <small>for the helper · each change is a line in the record book</small></summary>
     <form data-case="${esc(r.id)}">
       ${work ? field('Muster roll closed on', 'muster_closed_on', c.wages?.muster_closed_on)
+    + field('Confirmed unpaid wages (₹)', 'unpaid_wages', c.wages?.unpaid_amount, 'text')
     : field('Complaint submitted on', 'grievance_filed_on', g.filed_on) + (g.filed_on ? field('Registration no.', 'grievance_reg_no', g.reg_no, 'text') + field('Order on it', 'order_on', c.order?.on) : '')}
       <button class="btn btn-ink btn-sm" type="submit">Save</button>
       ${g.filed_on ? `<button class="btn btn-line btn-sm" type="button" data-letter="grievance" data-rid="${esc(r.id)}">Redraft complaint</button>` : ''}
       ${c.order?.on ? `<button class="btn btn-line btn-sm" type="button" data-letter="appeal" data-rid="${esc(r.id)}">Draft appeal</button>` : ''}
+      ${work && c.wages?.reported_unpaid_on && !c.wages_paid_on ? `<button class="btn btn-line btn-sm" type="button" data-letter="wages" data-rid="${esc(r.id)}">Update unpaid-wages draft</button>` : ''}
     </form></details>` : '';
   const stopped = r.calls_stopped ? `<p class="calls-stopped">${ic('bell-off')} The worker asked for no more calls on this receipt.
     <button class="btn btn-line btn-sm" type="button" data-allow="${esc(r.id)}">Worker asked to resume calls</button></p>` : '';
@@ -1052,7 +1055,7 @@ function receiptHTML(r, { live }) {
     const left = r.days_left;
     const pct = Math.max(0, Math.min(100, ((total - Math.max(0, left)) / total) * 100));
     due = `<div class="due"><div class="due-count" style="color:var(--${left < 0 ? 'red' : 'ink'})">${Math.abs(left)}</div>
-      <div class="due-text">${left < 0 ? `${L('days_late')} · days overdue` : `${L('days_left')} · days left`}<br><b>${L('work_by', { d: fmtDateLocal(r.due_date, l) })}</b> · work due by ${fmtDateEn(r.due_date)}${r.due_provisional ? ' <small>(provisional: counts from the stamp date once it is entered)</small>' : ''}
+      <div class="due-text">${left < 0 ? `${L('days_late')} · days overdue` : `${L('days_left')} · days left`}<br><b>${L('work_by', { d: fmtDateLocal(r.due_date, l) })}</b> · work due by ${fmtDateEn(r.due_date)}${r.due_provisional ? ' <small>(provisional: awaiting the official receipt date)</small>' : ''}
       <div class="due-bar"><i style="width:${pct}%"></i></div></div></div>`;
   }
   const pdf = r.urls?.application_pdf;
@@ -1196,7 +1199,7 @@ async function loadDash() {
     if (!jc) { toast('Type the job card number first.', true); return; }
     try {
       await api(`/api/requests/${f.dataset.card}/card`, { method: 'PUT', body: { job_card: jc } });
-      toast('Card number added. The due date now counts from the day the worker asked.');
+      toast('Card number added. The allocation deadline is now shown.');
     } catch (err) { toast(err.message, true); }
     loadDash();
   }));
@@ -1244,7 +1247,7 @@ function reqCard(r) {
   const tampered = !!(r.seal && r.seal.details_ok === false);
   const checkins = incomplete ? '' : checkinButtons(r);
   const proof = [
-    r.urls.application_pdf ? `<a class="btn btn-line" href="${esc(r.urls.application_pdf)}" target="_blank" rel="noopener">${ic('doc')} ${inLang(t(r.lang, 'application'), r.lang)} PDF</a>` : '',
+    r.urls.application_pdf ? `<a class="btn btn-line" href="${esc(r.urls.application_pdf)}" target="_blank" rel="noopener">${ic('doc')} Original work-demand PDF</a>` : '',
     r.urls.allowance_pdf ? `<a class="btn btn-stamp" href="${esc(r.urls.allowance_pdf)}" target="_blank" rel="noopener">${ic('doc')} ${inLang(t(r.lang, 'allowance'), r.lang)} PDF</a>` : '',
     r.urls.po_application_pdf ? `<a class="btn btn-stamp" href="${esc(r.urls.po_application_pdf)}" target="_blank" rel="noopener">${ic('doc')} ${inLang(t(r.lang, 'po_app'), r.lang)} <small>Block office</small></a>` : '',
     r.seal ? `<a class="btn btn-line" href="${esc(r.seal.path)}" target="_blank" rel="noopener">${ic('shield')} Check</a>` : '',
@@ -1258,9 +1261,11 @@ function reqCard(r) {
     <p class="req-names"><span lang="${HTML_LANG[uiLang(r.lang)]}">${namesText(r.names, false)}</span> <small>${esc(r.names.map((n) => n.roman).join(', '))}</small></p>
     <dl class="req-meta">
       <div><dt>Village</dt><dd>${esc(r.village || '—')}</dd></div>
-      <div><dt>From · days</dt><dd>${r.start_date ? inLang(fmtDateLocal(r.start_date, r.lang), r.lang) : '—'} · ${r.days ?? '—'}</dd></div>
-      <div><dt>Work due</dt><dd>${esc(dueTxt)}</dd></div>
+      <div><dt>Requested start · days</dt><dd>${r.start_date ? inLang(fmtDateLocal(r.start_date, r.lang), r.lang) : '—'} · ${r.days ?? '—'}</dd></div>
+      <div><dt>Official application receipt</dt><dd>${r.application_received_on ? esc(fmtDateEn(r.application_received_on)) : 'Awaiting date'}</dd></div>
+      <div><dt>${r.due_provisional ? 'Provisional allocation deadline' : 'Statutory allocation deadline'}</dt><dd>${esc(dueTxt)}</dd></div>
     </dl>
+    ${r.due_date_from_call && r.due_date && r.due_date_from_call !== r.due_date ? `<p class="muted">Deadline on original receipt: ${esc(fmtDateEn(r.due_date_from_call))}.</p>` : ''}
     <div class="req-flags">
       <span>${ic('phone')} <span class="mono">${esc(r.phone || '')}</span></span>
       ${r.shared_with_union ? `<span>${ic('send')} union copy</span>` : ''}${r.urls.stamped_photo ? `<span>${ic('check')} stamped copy</span>` : ''}

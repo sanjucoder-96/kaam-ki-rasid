@@ -333,7 +333,9 @@ def view(rec: dict, line=_UNSET) -> dict:
     today = now().date()
     due = rules.effective_due(rec)  # v1.6.0: from the office's stamp date once a helper enters it
     status = rec.get("status") or "waiting"
-    display = "overdue" if (status == "waiting" and due and today > due) else status
+    display = status
+    if status in ("waiting", "overdue") and due:
+        display = "overdue" if today > due or rules.confirmed_no_work(rec, due) else "waiting"
     color = {"work_given": "green", "waiting": "amber", "overdue": "red", "incomplete": "grey"}.get(display, "amber")
     rid = rec["id"]
     rel_local = P.REL.get(P.norm_lang(rec.get("lang")), {})
@@ -353,11 +355,12 @@ def view(rec: dict, line=_UNSET) -> dict:
         "color": color,
         "due_date": due.isoformat() if due else None,
         "due_date_from_call": rec.get("due_date"),
+        "application_received_on": rules.stamped_on(rec).isoformat() if rules.stamped_on(rec) else None,
         # v1.6.0 item 7: the card was with the mukhiya (or someone else) on the call; a helper adds its number later
         "job_card": rules.job_card_of(rec),
         "card_held": rec.get("incomplete_reason") == "card_held" and not rules.card_added(rec),
         "card_added": rules.card_added(rec) or None,
-        "due_provisional": bool(due and not rules.stamped_on(rec) and status == "waiting"),
+        "due_provisional": bool(due and not rules.stamped_on(rec)),
         "days_left": (due - today).days if due else None,
         "checkin_before": (due - timedelta(days=5)).isoformat() if due else None,
         "checkin_due": due.isoformat() if due else None,
@@ -385,7 +388,8 @@ def _open_checkins(rec: dict, dates: dict, today: date) -> dict:
     if not rules.has_clock(rec):  # (a card added later counts: its sealed line carries the due date)
         return {}
     case = rec.get("case") or {}
-    late = rec.get("status") == "overdue" or (dates.get("due") and today >= dates["due"])
+    due = dates.get("due")
+    late = due and (today >= due or rules.confirmed_no_work(rec, due))
     out = {"due": dates.get("due")} if late else {"before": dates.get("before"), "due": dates.get("due")}
     if case.get("grievance") and not case.get("resolved_on"):
         out.update(enquiry=dates.get("enquiry"), resolve=dates.get("resolve"))
@@ -868,6 +872,7 @@ class CaseUpdate(BaseModel):
     grievance_reg_no: str | None = Field(None, max_length=40)
     order_on: str | None = Field(None, max_length=10)
     muster_closed_on: str | None = Field(None, max_length=10)
+    unpaid_wages: float | None = Field(None, gt=0, le=1000000, allow_inf_nan=False)
     calls_stopped: bool | None = None
     stamped_on: str | None = Field(None, max_length=10)   # v1.6.0: the date on the office's dated receipt
     refused_on: str | None = Field(None, max_length=10)   # v1.6.0: the panchayat would not take the application
@@ -914,14 +919,20 @@ def put_case(rid: str, body: CaseUpdate):
             raise HTTPException(400, "An order date needs a complaint first.")
         on = _case_date("order_on", body.order_on, rec)
         changes["order"] = {"on": on} if on else None
-    if "muster_closed_on" in given:
+    if {"muster_closed_on", "unpaid_wages"} & given:
         if rec.get("status") != "work_given":
             raise HTTPException(400, "The muster roll date is for receipts where work was given.")
-        closed = _case_date("muster_closed_on", body.muster_closed_on, rec)
-        changes["wages"] = {"muster_closed_on": closed} if closed else None
-    if "stamped_on" in given:  # the due date and every clock after it now count from this date
+        changes["wages"] = {}
+        if "muster_closed_on" in given:
+            changes["wages"]["muster_closed_on"] = _case_date("muster_closed_on", body.muster_closed_on, rec)
+        if "unpaid_wages" in given:
+            changes["wages"]["unpaid_amount"] = body.unpaid_wages
+    if "stamped_on" in given:
         st = _case_date("stamped_on", body.stamped_on, rec)
         changes["application"] = {"stamped_on": st} if st else None
+        revised = rules.effective_due({**rec, "case": {**case, "application": changes["application"]}})
+        changes["allocation_deadline"] = {"date": revised.isoformat(), "basis": "section_11_later_date_plus_15",
+                                          "official_receipt_on": st} if revised else None
     if "refused_on" in given:
         on = _case_date("refused_on", body.refused_on, rec)
         changes["refused"] = {"on": on, "via": "helper"} if on else None
@@ -948,8 +959,8 @@ def draft_letter(rid: str, kind: str, request: Request):
         raise HTTPException(400, "No complaint has been filed for this receipt yet.")
     if kind == "appeal" and not case.get("order"):
         raise HTTPException(400, "Enter the date of the order first: the 45 days for an appeal run from it.")
-    if kind == "wages" and rec.get("status") != "work_given":
-        raise HTTPException(400, "Wage claims are for receipts where work was given.")
+    if kind == "wages" and (rec.get("status") != "work_given" or case.get("wages_paid_on")):
+        raise HTTPException(400, "Wage claims are for work with an outstanding payment.")
     if kind == "refusal" and not case.get("refused"):
         raise HTTPException(400, "Enter the date the panchayat refused the application first.")
     if kind == "card_return" and rec.get("incomplete_reason") != "card_held":

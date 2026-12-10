@@ -61,9 +61,9 @@ def spy(monkeypatch):
 def test_work_is_late_only_after_the_due_date_or_on_it_after_a_no():
     r = receipt()
     assert not rules.work_late(r, date(2026, 12, 10))
-    assert not rules.work_late(r, date(2026, 12, 25))   # the due date itself, before anyone said "no work"
-    assert rules.work_late(r, date(2026, 12, 26))
-    assert rules.work_late({**r, "status": "overdue"}, date(2026, 12, 25))  # "no work" on the due date's call
+    assert not rules.work_late(r, date(2026, 12, 26))   # the due date itself, before anyone said "no work"
+    assert rules.work_late(r, date(2026, 12, 27))
+    assert rules.work_late({**r, "status": "overdue"}, date(2026, 12, 26))  # "no work" on the due date's call
     assert not rules.work_late({**r, "status": "overdue"}, date(2026, 12, 20))  # never before the due date
     assert not rules.work_late({**r, "due_date": None}, date(2027, 1, 1))
 
@@ -77,7 +77,7 @@ def test_before_the_due_date_the_letter_is_about_the_refusal_only(tmp_path, lang
     assert "2(3)" in early and "11(1)" in early and "4(5)" in early and "27" in early and "29" in early
     assert "11(2)" not in early and "11(5)" not in early  # nothing about the allowance yet
     late = pdf_text(letters.make_letter("ombudsperson", r, tmp_path / "b", S, verify=VERIFY,
-                                        today=date(2026, 12, 26))["ombudsperson"])
+                                        today=date(2026, 12, 27))["ombudsperson"])
     assert "11(2)" in late and "11(5)" in late and "2(3)" not in late
     k = letters.T[lang]["ombudsperson"]
     assert "{due}" in k["body"] and "{due}" not in k["early"]["body"]  # the "no work by <due date>" sentence
@@ -103,7 +103,7 @@ def test_a_complaint_alone_before_the_due_date_gets_no_letter(tmp_path):
         letters.make_letter("ombudsperson", r, tmp_path, S, today=date(2026, 12, 12))
     # after the due date the same receipt gets the complaint about late work, with the complaint's number
     text = pdf_text(letters.make_letter("ombudsperson", r, tmp_path, S, verify=VERIFY,
-                                        today=date(2026, 12, 26))["ombudsperson"])
+                                        today=date(2026, 12, 27))["ombudsperson"])
     assert "11(2)" in text and "BR/26/7" in text
 
 

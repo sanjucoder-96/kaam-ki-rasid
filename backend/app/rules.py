@@ -113,9 +113,12 @@ def check_start(d: date | None, today: date) -> str | None:
     return None
 
 
+VB_G_RAM_G_COMMENCEMENT = date(2026, 7, 1)
+
+
 def due_date(recorded: date, start: date) -> date:
-    """Work is due by the later of (request date + 15 days) and the requested start date."""
-    return max(recorded + timedelta(days=WORK_DUE_DAYS), start)
+    """Section 11(1) and Schedule II paragraph 3(1): 15 days from the later trigger."""
+    return max(recorded, start) + timedelta(days=WORK_DUE_DAYS)
 
 
 def stamped_on(rec: dict) -> date | None:
@@ -143,16 +146,14 @@ def has_clock(rec: dict) -> bool:
 
 
 def effective_due(rec: dict) -> date | None:
-    """Sec. 11(1): the 15 days run from the day the application is received. Once a helper enters the date on the
-    office's dated receipt, the due date (and every clock after it) counts from that date; until then the date counted
-    from the call is provisional. The receipt's own sealed due date never changes: the stamp date is a sealed line."""
+    """Compute the operational deadline without modifying the original sealed deadline."""
+    if not has_clock(rec):
+        return None
     start, st = _d(rec.get("start_date")), stamped_on(rec)
-    pause_end = _d((rec.get("farm_pause") or {}).get("end"))
-    if start and pause_end and start <= pause_end:  # a date kept inside a farm pause: work opens the day after it
-        start = pause_end + timedelta(days=1)
-    if st and start:
-        return due_date(st, start)
-    return _d(rec.get("due_date")) or _d(card_added(rec).get("due_date"))
+    received = st or _d(rec.get("created_at"))
+    if received and start and received >= VB_G_RAM_G_COMMENCEMENT:
+        return due_date(received, start)
+    return _d(card_added(rec).get("due_date")) or _d(rec.get("due_date"))
 
 
 def work_late(rec: dict, day: date) -> bool:
@@ -162,7 +163,14 @@ def work_late(rec: dict, day: date) -> bool:
     due = effective_due(rec)
     if not due:
         return False
-    return day > due or (day == due and rec.get("status") == "overdue")
+    return day > due or (day == due and confirmed_no_work(rec, due))
+
+
+def confirmed_no_work(rec: dict, due: date) -> bool:
+    if rec.get("status") != "overdue":
+        return False
+    checks = [c for c in rec.get("checkins", []) if c.get("which") == "due" and not c.get("early")]
+    return not checks or (checks[-1].get("answer") == "no" and (_d(checks[-1].get("t")) or date.min) >= due)
 
 
 def state_from_job_card(jc: str | None) -> str | None:
@@ -292,9 +300,9 @@ def case_dates(rec: dict, settings: dict) -> dict:
         return out
     out["before"] = due - timedelta(days=5)
     out["due"] = due
-    if rec.get("status") == "overdue" or case.get("grievance"):
-        out["allowance"] = due + timedelta(days=ALLOWANCE_PAY_DAYS)
     filed = _d((case.get("grievance") or {}).get("filed_on"))
+    if rec.get("status") != "work_given" and (confirmed_no_work(rec, due) or (filed and filed >= due)):
+        out["allowance"] = due + timedelta(days=ALLOWANCE_PAY_DAYS)
     if filed:
         out["grievance"] = filed
         out["enquiry"] = add_working_days(filed, ENQUIRY_WORKING_DAYS, rec.get("state"), settings)
@@ -342,7 +350,7 @@ def case_steps(rec: dict, settings: dict, today: date) -> list[dict]:
         steps.append({"key": "refused", "date": refused, "outcome": "missed", "law": "Sch. II para 2(1), 2(3)"})
     if stamped_on(rec):  # v1.6.0: the office's dated receipt: the 15 days run from here
         steps.append({"key": "stamped", "date": stamped_on(rec), "outcome": "ok", "law": "Sec. 11(1)"})
-    due_outcome = "ok" if status == "work_given" else ("missed" if status == "overdue" else None)
+    due_outcome = "ok" if status == "work_given" else ("missed" if confirmed_no_work(rec, dates["due"]) else None)
     steps.append({"key": "due", "date": dates["due"], "outcome": due_outcome, "law": "Sec. 11(1)", "checkin": "due"})
     if "allowance" in dates:
         missed = any(answers.get(w) == "no" and dates.get(w) and dates[w] >= dates["allowance"]

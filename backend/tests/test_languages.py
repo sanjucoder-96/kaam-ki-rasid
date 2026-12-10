@@ -213,7 +213,7 @@ def _receipt_in(store, lang):
     c.turn(x["no"])
     rid = c.request_id
     due = date.fromisoformat(store.reqs[rid]["due_date"])  # 15 days after the application (29 Nov): 14 Dec
-    assert due == date(2026, 12, 14)
+    assert due == date(2026, 12, 16)
     store.now = store.now.replace(year=due.year, month=due.month, day=due.day)
     return rid
 

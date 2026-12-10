@@ -10,7 +10,7 @@ from . import prompts as P
 from . import rules
 from .lang import BY_CODE as _MORE
 from .pdfgen import (INK, LINE, MUTED, SEAL_H, L, _boxes, _date_text, _Doc, _dt_text, _names_text, _one_at_a_time,
-                     _seal_strip, _state_text)
+                     _new_pdf_path, _seal_strip, _state_text)
 
 FILE = {"grievance": "shikayat", "escalation": "zila-shikayat", "appeal": "appeal", "wages": "mazdoori-dava",
         "refusal": "inkaar-shikayat", "ombudsperson": "lokpal-shikayat",  # v1.6.0: these two
@@ -95,17 +95,15 @@ T = {
         },
         "wages": {
             "to": "सेवा में,\nप्रखंड कार्यक्रम पदाधिकारी (कार्यक्रम अधिकारी)",
-            "title": "मज़दूरी में देरी: मुआवज़े का दावा",
+            "title": "बकाया मज़दूरी की शिकायत",
             "subject": "विषय: रसीद {rid} के काम की मज़दूरी में देरी और अनुसूची II, पैरा 6(1) के तहत मुआवज़ा",
-            "body": "हमें रसीद नंबर {rid} की माँग पर {worked} दिन काम मिला। मस्टर रोल {closed} को बंद हुआ{est}। मज़दूरी "
-                    "{wages_due} तक मिलनी चाहिए थी, पर {today} तक नहीं मिली।",
-            "requests": ["बकाया मज़दूरी का भुगतान तुरंत किया जाए।",
-                         "सोलहवें दिन के बाद ({comp_from} से) हर दिन की देरी के लिए बकाया मज़दूरी का 0.05% मुआवज़ा दिया "
-                         "जाए।",
+            "body": "रसीद {rid} से जुड़े काम की मज़दूरी न मिलने की सूचना: {reported}। कृपया काम और भुगतान का रिकॉर्ड जाँचें।",
+            "requests": ["बकाया मज़दूरी की पुष्टि कर उसका भुगतान किया जाए।",
+                         "देरी की पुष्टि होने पर पात्र मुआवज़ा दिया जाए।",
                          "इस चिट्ठी की पावती तारीख़ के साथ दी जाए।"],
             "law": ["अनुसूची II, पैरा 6(1): मज़दूरी मस्टर रोल बंद होने के 15 दिन में; 16वें दिन के बाद हर दिन की देरी पर "
                     "बकाया मज़दूरी का 0.05% मुआवज़ा।"],
-            "note": "राशि अनुमान है। मस्टर रोल और अधिसूचित मज़दूरी दर से मिलाएँ।",
+            "note": "मुआवज़े की राशि, यदि दिखाई गई है, अनुमान है। भुगतान और मस्टर रोल की जाँच के बाद ही मंज़ूरी होगी।",
         },
         "refusal": {  # v1.6.0
             "to": "सेवा में,\nप्रखंड कार्यक्रम पदाधिकारी (कार्यक्रम अधिकारी)",
@@ -224,12 +222,11 @@ T = {
         },
         "wages": {
             "to": "ପ୍ରତି,\nବ୍ଲକ କାର୍ଯ୍ୟକ୍ରମ ଅଧିକାରୀ",
-            "title": "ମଜୁରିରେ ବିଳମ୍ବ: କ୍ଷତିପୂରଣ ଦାବି",
+            "title": "ବାକି ମଜୁରି ପାଇଁ ଅଭିଯୋଗ",
             "subject": "ବିଷୟ: ରସିଦ {rid} ର କାମର ମଜୁରିରେ ବିଳମ୍ବ ଓ ଅନୁସୂଚୀ II, ଅନୁଚ୍ଛେଦ 6(1) ଅଧୀନରେ କ୍ଷତିପୂରଣ",
-            "body": "ରସିଦ ନମ୍ବର {rid} ର ମାଗଣିରେ ଆମକୁ {worked} ଦିନ କାମ ମିଳିଲା। ମଷ୍ଟର ରୋଲ୍ {closed} ରେ ବନ୍ଦ ହେଲା{est}। "
-                    "ମଜୁରି {wages_due} ସୁଦ୍ଧା ମିଳିବା କଥା, କିନ୍ତୁ {today} ସୁଦ୍ଧା ମିଳିନାହିଁ।",
+            "body": "ରସିଦ {rid} ସହ ଜଡ଼ିତ କାମ ପାଇଁ ମଜୁରି ମିଳି ନଥିବାର ସୂଚନା: {reported}। କାମ ଓ ଦେୟ ରେକର୍ଡ ଯାଞ୍ଚ କରନ୍ତୁ।",
             "requests": ["ବାକି ମଜୁରି ତୁରନ୍ତ ଦିଆଯାଉ।",
-                         "ଷୋହଳ ଦିନ ପରେ ({comp_from} ଠାରୁ) ପ୍ରତି ଦିନର ବିଳମ୍ବ ପାଇଁ ବାକି ମଜୁରିର 0.05% କ୍ଷତିପୂରଣ ଦିଆଯାଉ।",
+                         "ବିଳମ୍ବ ଯାଞ୍ଚ କରି ପ୍ରଯୁଜ୍ୟ କ୍ଷତିପୂରଣ ଦିଆଯାଉ।",
                          "ଏହି ଚିଠିର ପ୍ରାପ୍ତି ତାରିଖ ସହ ଦିଆଯାଉ।"],
             "law": ["ଅନୁସୂଚୀ II, ଅନୁଚ୍ଛେଦ 6(1): ମଷ୍ଟର ରୋଲ୍ ବନ୍ଦ ହେବାର 15 ଦିନରେ ମଜୁରି; 16 ଦିନ ପରେ ପ୍ରତି ଦିନର ବିଳମ୍ବ ପାଇଁ "
                     "ବାକି ମଜୁରିର 0.05% କ୍ଷତିପୂରଣ।"],
@@ -313,17 +310,15 @@ def facts(kind: str, rec: dict, settings: dict, today: date) -> dict:
          "no_work": [c for c in rec.get("checkins") or [] if c.get("answer") == "no" and not c.get("early")],
          "refused_on": _d((case.get("refused") or {}).get("on"))}
     if kind == "wages":
-        worked = int(rec.get("days_worked") or rec.get("days") or 0)
-        rate = float((settings.get("wage_rates") or {}).get(rec.get("state") or "", 0) or 0)
-        closed = dates.get("muster_closed")
-        unpaid = worked * rate
-        late = max(0, (today - (closed + timedelta(days=rules.WAGE_COMP_AFTER))).days) if closed else 0
-        f.update({"worked": worked, "rate": rate, "unpaid": unpaid, "closed": closed,
-                  "estimated": not (case.get("wages") or {}).get("muster_closed_on"),
-                  "wages_due": dates.get("wages_due"),
-                  "comp_from": closed + timedelta(days=rules.WAGE_COMP_AFTER + 1) if closed else None,
-                  "late": late, "per_day": round(unpaid * rules.WAGE_COMP_RATE, 2),
-                  "comp": rules.wage_compensation(unpaid, late)})
+        wages = case.get("wages") or {}
+        closed = _d(wages.get("muster_closed_on"))
+        unpaid = wages.get("unpaid_amount")
+        reported = _d(wages.get("reported_unpaid_on"))
+        late = max(0, (reported - closed).days - rules.WAGE_COMP_AFTER) if closed and reported else None
+        f.update({"worked": rec.get("days_worked"), "unpaid": unpaid, "closed": closed,
+                  "reported": reported, "wages_due": closed + timedelta(days=rules.WAGE_DAYS) if closed else None,
+                  "late": late, "per_day": unpaid * rules.WAGE_COMP_RATE if unpaid else None,
+                  "comp": rules.wage_compensation(unpaid, late) if unpaid and late is not None else None})
     return f
 
 
@@ -346,8 +341,7 @@ def make_letter(kind: str, rec: dict, out_dir: Path, settings: dict, verify: dic
         slots["checkin"] = k["checkin"].format(t=D(_d(due_no[-1]["t"])) +
                                                (base["demo_tag"] if due_no[-1].get("demo_date") else ""))
     if kind == "wages":
-        slots["est"] = t["estimated"] if f.get("estimated") else ""
-        slots["worked"] = f["worked"]
+        slots["reported"] = D(f["reported"]) if f["reported"] else t["not_given"]
     held = rec.get("incomplete_reason") == "card_held"  # v1.6.0 item 7: who has the job card, by the worker's word
     slots["holder"] = base["holders"].get(rec.get("card_holder") or "panchayat", base["holders"]["panchayat"])
     late = kind != "ombudsperson" or rules.work_late(rec, today)
@@ -419,14 +413,13 @@ def make_letter(kind: str, rec: dict, out_dir: Path, settings: dict, verify: dic
         doc.row(rows["order_on"], D(f["order_on"]))
         doc.row(rows["appeal_by"], D(f["appeal_by"]))
     if kind == "wages":
-        doc.row(rows["worked"], t["days_val"].format(n=f["worked"]))
-        doc.row(rows["rate"], t["rate_val"].format(rate=_money(f["rate"])) if f["rate"] else t["not_given"])
+        doc.row(rows["worked"], t["days_val"].format(n=f["worked"]) if f["worked"] else t["not_given"])
         doc.row(rows["unpaid"], t["money"].format(amount=_money(f["unpaid"])) if f["unpaid"] else t["not_given"])
-        doc.row(rows["closed"], D(f["closed"]) + (t["estimated"] if f["estimated"] else ""))
+        doc.row(rows["closed"], D(f["closed"]))
         doc.row(rows["wages_due"], D(f["wages_due"]))
-        doc.row(rows["late"], t["days_val"].format(n=f["late"]))
+        doc.row(rows["late"], t["days_val"].format(n=f["late"]) if f["late"] is not None else t["not_given"])
         doc.row(rows["comp"], t["comp_val"].format(amount=_money(f["comp"]), days=f["late"],
-                                                   per_day=_money(f["per_day"])))
+                                                   per_day=_money(f["per_day"])) if f["comp"] is not None else t["not_given"])
 
     doc.ln(1)
     _room(doc, 20)
@@ -467,7 +460,7 @@ def make_letter(kind: str, rec: dict, out_dir: Path, settings: dict, verify: dic
             doc.set_y(16)
         _seal_strip(doc, verify, rec["id"], title=base["v_of"].format(rid=rec["id"]),
                     title_en="Check the original receipt", bottom=on_first and doc.page_no() == 1)
-    path = out_dir / f"{rec['id']}-{FILE[kind]}.pdf"
+    path = _new_pdf_path(out_dir / f"{rec['id']}-{FILE[kind]}.pdf")
     doc.output(str(path))
     return {kind: str(path)}
 

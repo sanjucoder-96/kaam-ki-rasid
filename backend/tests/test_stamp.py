@@ -13,16 +13,30 @@ from test_seal import check, client, make_receipt, what  # noqa: F401 - client i
 
 def test_the_due_date_counts_from_the_stamp_once_entered():
     rec = {"created_at": "2026-12-13T11:00:00+05:30", "start_date": "2026-12-14", "due_date": "2026-12-28"}
-    assert rules.effective_due(rec) == date(2026, 12, 28) and rules.stamped_on(rec) is None
+    assert rules.effective_due(rec) == date(2026, 12, 29) and rules.stamped_on(rec) is None
     rec["case"] = {"application": {"stamped_on": "2026-12-17"}}
     assert rules.effective_due(rec) == date(2027, 1, 1)  # 17 Dec + 15 days
     rec["start_date"] = "2027-01-10"                       # a later start date still wins
-    assert rules.effective_due(rec) == date(2027, 1, 10)
+    assert rules.effective_due(rec) == date(2027, 1, 25)
+
+
+def test_advance_request_and_delayed_acknowledgment_across_year():
+    rec = {"created_at": "2026-12-20T12:00:00+05:30", "start_date": "2027-01-15",
+           "due_date": "2027-01-15", "status": "waiting"}
+    assert rules.effective_due(rec) == date(2027, 1, 30)
+    rec["case"] = {"application": {"stamped_on": "2026-12-24"}}
+    assert rules.effective_due(rec) == date(2027, 1, 30)
+    assert rules.checkin_date(rec, "before", {}) == date(2027, 1, 25)
+    rec["case"]["application"]["stamped_on"] = "2027-01-16"
+    assert rules.effective_due(rec) == date(2027, 1, 31)
+    assert rules.due_date(date(2026, 12, 24), date(2026, 12, 24)) == date(2027, 1, 8)
+    assert rec["due_date"] == "2027-01-15"
 
 
 def test_stamp_and_refusal_over_http(client):
     r = make_receipt(client, caller="+91 90000 33001")
     rid = r["id"]
+    original_pdf = client.get(r["urls"]["application_pdf"]).content
     assert r["due_provisional"] is True and r["due_date"] == r["due_date_from_call"]
     made = date.fromisoformat(r["created_at"][:10])
     stamp = made + timedelta(days=3)
@@ -34,6 +48,9 @@ def test_stamp_and_refusal_over_http(client):
     assert v["due_date_from_call"] == r["due_date"] and v["case"]["application"] == {"stamped_on": stamp.isoformat()}
     assert [s["key"] for s in v["steps"]][:3] == ["asked", "stamped", "due"]
     assert v["checkins_open"]["due"] == v["due_date"]
+    assert v["application_received_on"] == stamp.isoformat()
+    assert v["case"]["allocation_deadline"]["date"] == v["due_date"]
+    assert client.get(v["urls"]["application_pdf"]).content == original_pdf
     res = check(client, v)
     assert res["result"] == "ok" and what(res).get("case") is True  # a sealed line; the receipt is unchanged
 

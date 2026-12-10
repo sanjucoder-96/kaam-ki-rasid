@@ -208,4 +208,4 @@ def test_rules_for_a_card_added_later():
     rec["case"] = {"card_added": {"job_card": "BH-05-002-014-001/245", "on": "2026-12-20", "due_date": "2026-12-24"}}
     rec["status"] = "waiting"
     assert rules.has_clock(rec) and rules.job_card_of(rec) == "BH-05-002-014-001/245"
-    assert rules.effective_due(rec) == date(2026, 12, 24)  # 9 Dec + 15 days: counted from the day the worker asked
+    assert rules.effective_due(rec) == date(2026, 12, 29)  # Advance start + 15 days

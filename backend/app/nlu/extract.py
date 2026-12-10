@@ -400,6 +400,18 @@ def _content_chunks(tokens: list[Token], used: set[int]) -> list[list[int]]:
 
 
 # ---------------------------------------------------------------- days
+def has_conflicting_durations(text: str) -> bool:
+    tokens = tokenize(text)
+    first, span = _find_days(tokens, set(), None)
+    used = set(span)
+    while span:
+        days, span = _find_days(tokens, used, None)
+        if span and days != first:
+            return True
+        used.update(span)
+    return False
+
+
 def _find_days(tokens: list[Token], used: set[int], target: str | None) -> tuple[int | None, list[int]]:
     n = len(tokens)
     for i in range(n):

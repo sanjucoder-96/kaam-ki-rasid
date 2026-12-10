@@ -1,6 +1,7 @@
 """Every clock in the Act: the deadlines after the due date, the check-in calls that follow them, the drafted
 letters, and the dashboard's view of them."""
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
 import pypdfium2 as pdfium
 import pytest
@@ -78,7 +79,8 @@ def test_every_date_follows_the_act():
 
 def test_the_timeline_marks_each_step():
     rec = {"due_date": "2026-12-28", "status": "overdue", "state": "Bihar", "created_at": "2026-12-13T11:00:00+05:30",
-           "checkins": [{"which": "due", "answer": "no"}, {"which": "enquiry", "answer": "no", "early": True}],
+           "checkins": [{"which": "due", "answer": "no", "t": "2026-12-28T10:00:00+05:30"},
+                        {"which": "enquiry", "answer": "no", "early": True}],
            "case": {"grievance": {"filed_on": "2026-12-28", "reg_no": None}}}
     steps = rules.case_steps(rec, S, date(2027, 1, 3))
     assert [s["key"] for s in steps] == ["asked", "due", "allowance", "grievance", "enquiry", "resolve"]
@@ -293,11 +295,15 @@ def test_letters_render_as_drafts_in_every_language(tmp_path, lang):
         letters.make_letter("bogus", rec, tmp_path, S)
 
 
-def test_wage_letter_amounts_come_from_the_settings():
+def test_wage_letter_uses_supplied_amount_and_dates():
     rec = {"id": "KKR-0098", "status": "work_given", "state": "Bihar", "start_date": "2026-12-14", "days_worked": 12,
            "due_date": "2026-12-28", "created_at": "2026-12-13T11:05:00+05:30"}
     f = letters.facts("wages", rec, dict(S, wage_rates={"Bihar": 310}), date(2027, 1, 21))
-    assert f["unpaid"] == 3720 and f["closed"] == date(2026, 12, 26) and f["estimated"]
+    assert f["unpaid"] is None and f["closed"] is None and f["comp"] is None
+    rec["case"] = {"wages": {"muster_closed_on": "2026-12-26", "reported_unpaid_on": "2027-01-21",
+                            "unpaid_amount": 3720}}
+    f = letters.facts("wages", rec, S, date(2027, 1, 22))
+    assert f["unpaid"] == 3720 and f["closed"] == date(2026, 12, 26)
     assert f["late"] == 10 and f["comp"] == 18.6  # 21 Jan is 10 days past the 16th day (11 Jan)
 
 
@@ -308,6 +314,12 @@ def turn(c, cid, text):
 
 def start(c, rid, which, jump=False):
     return c.post("/api/calls", json={"kind": "checkin", "request_id": rid, "which": which, "jump": jump})
+
+
+def pdf_text(response):
+    assert response.status_code == 200
+    with pdfium.PdfDocument(response.content) as pdf:
+        return " ".join(" ".join(page.get_textpage().get_text_range().split()) for page in pdf)
 
 
 def test_the_whole_complaint_over_http(client):
@@ -323,6 +335,8 @@ def test_the_whole_complaint_over_http(client):
     assert turn(client, cid, "नहीं")["state"] == "GRIEVANCE_OFFER"
     v = turn(client, cid, "हाँ")
     assert v["ended"] and client.get(v["letter"]["grievance"]).content[:4] == b"%PDF"
+    allowance = pdf_text(client.get(v["allowance"]["url"]))
+    assert "बेरोज़गारी" in allowance and "बकाया मज़दूरी" not in allowance
     rec = v["request"]
     assert rec["checkins"][-1]["demo_date"] is True and rec["case"]["grievance"]["filed_on"] == rec["due_date"]
     assert set(rec["checkins_open"]) == {"due", "enquiry", "resolve"}
@@ -364,18 +378,32 @@ def test_the_whole_complaint_over_http(client):
 def test_wages_over_http(client):
     r = make_receipt(client, caller="+91 90000 31002")
     rid = r["id"]
+    original = client.get(r["urls"]["application_pdf"])
+    original_text = pdf_text(original)
+    assert "काम की माँग" in original_text and "बकाया मज़दूरी" not in original_text
     cid = start(client, rid, "due").json()["call_id"]
-    turn(client, cid, "हाँ")
+    turn(client, cid, "काम मिला लेकिन मज़दूरी नहीं मिली")
     v = turn(client, cid, "बारह दिन")
     assert v["request"]["status"] == "work_given" and set(v["request"]["checkins_open"]) == {"wages"}
+    wage_url = v["letter"]["wages"]
+    first_draft = Path(main.store.get_request(rid)["letters"]["wages"])
+    first_bytes = first_draft.read_bytes()
+    assert v["request"]["urls"]["letters"]["wages"] == wage_url
+    wage_text = pdf_text(client.get(wage_url))
+    assert "बकाया मज़दूरी" in wage_text and "बेरोज़गारी भत्ता" not in wage_text and rid in wage_text
+    assert not v["request"]["urls"]["allowance_pdf"]
+    assert client.get(r["urls"]["application_pdf"]).content == original.content
     assert start(client, rid, "due").status_code == 400  # work was already given
     cid = start(client, rid, "wages", jump=True).json()["call_id"]
     v = turn(client, cid, "नहीं")
     assert client.get(v["letter"]["wages"]).content[:4] == b"%PDF"
     closed = date.fromisoformat(v["request"]["start_date"]) + timedelta(days=20)
-    u = client.put(f"/api/requests/{rid}/case", json={"muster_closed_on": closed.isoformat()})
+    u = client.put(f"/api/requests/{rid}/case", json={"muster_closed_on": closed.isoformat(), "unpaid_wages": 3720})
     step = next(s for s in u.json()["steps"] if s["key"] == "wages")
     assert step["date"] == (closed + timedelta(days=15)).isoformat() and not step["estimated"]
+    assert u.json()["case"]["wages"]["unpaid_amount"] == 3720
+    newer = Path(main.store.get_request(rid)["letters"]["wages"])
+    assert newer != first_draft and first_draft.read_bytes() == first_bytes
 
 
 def test_stop_calls_over_http(client):

@@ -140,14 +140,16 @@ def test_the_llm_is_asked_only_when_the_rules_missed():
     st = FakeStore()
     c = Call(st.services(llm=fake_llm), caller_id="+91 90000 00001")
     c.start(); c.turn("हाँ")
-    r = c.turn(REQUEST)  # the rules understood the first answer: no LLM
-    assert asked == [] and r["state"] == "ASK" and r["focus"] == "village"
+    r = c.turn(REQUEST)  # first answer is missing a village; empty model response leaves the follow-up
+    assert asked == [(REQUEST, None, "web")] and r["state"] == "ASK" and r["focus"] == "village"
+    asked.clear()
     r = c.turn("रामपुर")  # the rules got the village: no LLM
     assert asked == [] and c.f["village"] == "रामपुर" and c.extractor == "rules"
     c2 = Call(st.services(llm=fake_llm), caller_id="+91 90000 00002", channel="phone")
     c2.start(); c2.turn("हाँ")
     r = c2.turn("मैं रमेश हूँ, मेरा जॉब कार्ड नंबर BH 05 002 014 001 / 245 है, गाँव रामपुर। मुझे 14 दिन काम चाहिए।")
-    assert asked == [] and r["focus"] == "start_date"
+    assert len(asked) == 1 and asked[0][1:] == (None, "phone") and r["focus"] == "start_date"
+    asked.clear()
     c2.turn("अगले महीने की शुरुआत में")  # no date the rules can read: the LLM is asked, with the channel
     assert asked == [("अगले महीने की शुरुआत में", "start_date", "phone")]
     assert c2.f["start_date"] == st.now.date() + timedelta(days=10) and c2.extractor == "llm"

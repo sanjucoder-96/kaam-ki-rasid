@@ -679,10 +679,10 @@ T: dict[str, dict[str, str]] = {
         "od": "ଠିକ୍ ଅଛି। ଆପଣଙ୍କ ରସିଦ {rid} ସୁରକ୍ଷିତ ଅଛି। ନମସ୍କାର।",
     },
     "farm_pause_kept": {  # v1.6.0
-        "hi": "ठीक है, आपकी बताई तारीख़ ही दर्ज कर रहे हैं। रोक के दौरान काम नहीं खुलता, इसलिए काम की आख़िरी तारीख़ रोक ख़त्म होने के बाद से गिनी जाएगी।",
-        "roman": "Theek hai, aapki batayi tareekh hi darj kar rahe hain. Rok ke dauraan kaam nahi khulta, isliye kaam ki aakhiri tareekh rok khatam hone ke baad se gini jayegi.",
-        "en": "All right, I am recording the date you gave. Work does not open during the pause, so the date for work counts from when the pause ends.",
-        "od": "ଠିକ୍ ଅଛି, ଆପଣ କହିଥିବା ତାରିଖ ହିଁ ରେକର୍ଡ କରୁଛୁ। ରୋକ ସମୟରେ କାମ ଖୋଲେ ନାହିଁ, ତେଣୁ କାମର ଶେଷ ତାରିଖ ରୋକ ଶେଷ ହେବା ପରଠାରୁ ଗଣାଯିବ।",
+        "hi": "ठीक है, आपकी बताई तारीख़ दर्ज कर रहे हैं। रोक के दौरान काम शुरू नहीं हो सकता।",
+        "roman": "Theek hai, aapki batayi tareekh darj kar rahe hain. Rok ke dauraan kaam shuru nahi ho sakta.",
+        "en": "I’ll record the date you gave. Work cannot start during the farm pause.",
+        "od": "ଠିକ୍ ଅଛି, ଆପଣ କହିଥିବା ତାରିଖ ରେକର୍ଡ କରୁଛୁ। ରୋକ ସମୟରେ କାମ ଆରମ୍ଭ ହୋଇପାରିବ ନାହିଁ।",
     },
     "card_held_noted": {  # v1.6.0 item 7: "कार्ड मुखिया जी के पास है"
         "hi": "कोई बात नहीं। कार्ड के बिना भी आपकी माँग आज की तारीख़ से दर्ज होगी; कार्ड नंबर बाद में जोड़ा जा सकता है।",

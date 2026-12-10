@@ -116,7 +116,7 @@ def test_tamper_demo_turns_red_and_undo_turns_green(client):
     r = make_receipt(client)
     t = client.post(f"/api/requests/{r['id']}/tamper").json()
     assert t["seal"]["details_ok"] is False and t["seal"]["demo_changed"] is True
-    assert t["created_at"] != r["created_at"] and t["due_date"] != r["due_date"]
+    assert t["created_at"] != r["created_at"] and t["due_date_from_call"] != r["due_date_from_call"]
     res = check(client, r)
     assert res["result"] == "changed" and what(res)["details"] is False and what(res)["book"] is True
     assert "changed after this receipt was made" in client.get(r["seal"]["path"]).text

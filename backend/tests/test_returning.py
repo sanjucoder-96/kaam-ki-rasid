@@ -131,9 +131,9 @@ def test_a_worker_who_keeps_a_date_in_the_pause_still_gets_a_receipt(store):
     assert r.get("receipt") and [m["key"] for m in r["agent"]][0] == "farm_pause_kept"  # no second offer
     rec = store.reqs[r["receipt"]["id"]]
     assert rec["start_date"].endswith("-12-22") and rec["farm_pause"]["end"].endswith("-01-05")
-    resume = date.fromisoformat(rec["farm_pause"]["end"]) + timedelta(days=1)
+    requested = date.fromisoformat(rec["start_date"])
     made = date.fromisoformat(rec["created_at"][:10])
-    assert rec["due_date"] == rules.due_date(made, resume).isoformat()
+    assert rec["due_date"] == rules.due_date(made, requested).isoformat()
     assert rules.effective_due(rec) == date.fromisoformat(rec["due_date"])
 
 

@@ -29,8 +29,6 @@ Return ONLY a JSON object with exactly these keys:
 - "names": list of {{"name": <name exactly as said, same script, without case endings such as "-కు" or "-ಗೆ">,
   "rel": <Hindi relation word such as "पत्नी", "बेटा" (also for Telugu "భార్య" or Kannada "ಹೆಂಡತಿ"), or null for
   the caller>}} for the people who need work; [] if no names were said.
-- "job_card": the job card number if said, as two capital letters then digit groups joined by "-", with the family
-  number after "/", e.g. "BH-05-002-014-001/245"; null if not said.
 - "village": the village name exactly as said; null if not said.
 - "start_date": the date work should start as YYYY-MM-DD. Resolve "kal", "agle somvar", "ek tareekh", "1st
   December", "రేపటి నుండి", "ಮುಂದಿನ ಸೋಮವಾರದಿಂದ" against today; if the month is unclear choose the next matching
@@ -38,7 +36,9 @@ Return ONLY a JSON object with exactly these keys:
 - "days": integer number of days of work wanted ("chaudah", "fourteen", "పద్నాలుగు", "ಹದಿನಾಲ್ಕು", "14" are all
   14); null if not said.
 
-Never guess, infer or invent a value the caller did not actually say - use null (or [] for names)."""
+Extract only the CURRENT work request. Ignore past jobs, unrelated conversation and superseded quantities.
+For "पिछली बार दस दिन ... इस बार पंद्रह दिन" the requested duration is 15.
+Never return job-card identifiers. Never guess missing or ambiguous details; use null or []."""
 
 WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 # v1.5.0: the LLM answers within a hard time limit (the whole answer, retries included). A late answer is

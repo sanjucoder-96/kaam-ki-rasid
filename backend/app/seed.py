@@ -33,7 +33,7 @@ def sample_records(now: datetime) -> list[dict]:
                  "days": 12}]}),
         rec("KKR-9002", [{"name": "मोहन", "rel": None}, {"name": "गीता", "rel": "पत्नी"}], "रामपुर",
             "BH-05-002-014-001/245", 4, 3, 14, "waiting"),
-        rec("KKR-9003", [{"name": "राजू मांझी", "rel": None}], "बेलागंज", "JH-03-005-012-001/31", 20, -12, 10,
+        rec("KKR-9003", [{"name": "राजू मांझी", "rel": None}], "बेलागंज", "JH-03-005-012-001/31", 20, -18, 10,
             "waiting", {"checkins": [
                 {"t": (now - timedelta(days=10)).isoformat(timespec="seconds"), "which": "before", "answer": "no"}]}),
     ]

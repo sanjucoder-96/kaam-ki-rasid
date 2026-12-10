@@ -118,12 +118,12 @@ def test_happy_path_matches_spec(store):
     assert "के के आर, शून्य शून्य शून्य एक" in speaks(r)
     assert r["agent"][-1]["roman"] == "Copy mazdoor union ko bhejein?"
     rec = store.reqs["KKR-0001"]
-    assert rec["due_date"] == "2026-12-14"  # 29 Nov + 15 days (later than 1 Dec)
+    assert rec["due_date"] == "2026-12-16"  # Dec 1 advance start + 15 days
     assert rec["phone"] == "+91 90000 00001"
     r = c.turn("हाँ")
     assert r["ended"] and store.reqs["KKR-0001"]["shared_with_union"]
     # v1.5.0: no "we will remind you" (nothing sends reminders by itself): what to do if the work doesn't come
-    assert any(m["roman"] == "14 December tak kaam milna chahiye. Na mile, to union ke saathi ko bataiye."
+    assert any(m["roman"] == "16 December tak kaam milna chahiye. Na mile, to union ke saathi ko bataiye."
                for m in r["agent"])
 
 
@@ -177,7 +177,7 @@ def test_farm_season_pause(store):
     r = c.turn("हाँ")
     assert r["state"] == "SHARE"
     rec = store.reqs["KKR-0001"]
-    assert rec["start_date"] == "2027-01-06" and rec["due_date"] == "2027-01-06"
+    assert rec["start_date"] == "2027-01-06" and rec["due_date"] == "2027-01-21"
 
 
 def test_silence_repeats_once_then_ends_with_sms(store):
@@ -344,6 +344,38 @@ def test_llm_values_win_but_rules_validate(store):
     assert r["agent"][0]["roman"] == "Din 1 se 125 ke beech hone chahiye."  # plain code rejects 500 days
 
 
+def test_groq_partial_hindi_request_compared_with_rules(store, monkeypatch):
+    from app import config, llm
+
+    utterance = ("मेरा नाम रमेश है। पिछली बार दस दिन काम मिला था। इस बार पंद्रह दिन काम चाहिए। "
+                 "गाँव रामपुर है। मेरा जॉब कार्ड BH-05-002-014-001/245 है।")
+    def run(extractor):
+        c = Call(store.services(llm=extractor))
+        c.start()
+        c.turn("हाँ")
+        c.turn(utterance)
+        return c
+
+    baseline = run(None)
+    assert baseline.f["days"] == 10
+    monkeypatch.setattr(config, "LLM_PROVIDER", "openai")
+    monkeypatch.setattr(config, "LLM_API_KEY", "test-key")
+    monkeypatch.setattr(config, "LLM_BASE_URL", "https://api.groq.com/openai/v1")
+    monkeypatch.setattr(config, "LLM_MODEL", "test-model")
+    def response(url, headers, body, seconds):
+        assert url == "https://api.groq.com/openai/v1/chat/completions"
+        assert headers["Authorization"] == "Bearer test-key"
+        assert body["messages"][-1]["content"] == utterance
+        return {"choices": [{"message": {"content": '{"days":15,"village":"wrong","job_card":"XX-1-2/3"}'}}]}
+
+    monkeypatch.setattr(llm, "_post", response)
+    assisted = run(llm.extract)
+    assert assisted.f["days"] == 15
+    assert assisted.f["village"] == baseline.f["village"] == "रामपुर"
+    assert assisted.f["job_card"] == baseline.f["job_card"] == "BH-05-002-014-001/245"
+    assert not run(lambda **kw: None).f.get("days")
+
+
 # ---------------------------------------------------------------- final-round hardening
 def made_receipt(store):
     c, _ = new_call(store)
@@ -460,7 +492,7 @@ def test_sample_replies_work_on_the_final_day():
     assert r["state"] == "READBACK"
     r = c.turn("हाँ")
     assert r["state"] == "SHARE"  # straight to the receipt, no pause offer
-    assert st.reqs["KKR-0001"]["start_date"] == "2026-12-14" and st.reqs["KKR-0001"]["due_date"] == "2026-12-28"
+    assert st.reqs["KKR-0001"]["start_date"] == "2026-12-14" and st.reqs["KKR-0001"]["due_date"] == "2026-12-29"
 
     c2 = Call(st.services(), caller_id="+91 90000 00002")
     c2.start(); c2.turn("हाँ")

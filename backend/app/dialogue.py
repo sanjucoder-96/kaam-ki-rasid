@@ -30,7 +30,7 @@ from typing import Any, Callable
 
 from . import prompts as P
 from . import rules
-from .nlu.extract import Extraction, extract
+from .nlu.extract import Extraction, extract, has_conflicting_durations
 from .nlu.translit import is_latin, to_roman
 
 log = logging.getLogger("kkr.dialogue")
@@ -493,51 +493,47 @@ class Call:
         return self.last_q or P.render("say_yes_no", self.lang)
 
     # ------------------------------------------------------------------ extraction
-    @staticmethod
-    def _rules_got(ex: Extraction, target: str | None) -> bool:
-        """Did the rules already understand this answer? (The field that was asked for; or, for the first answer
-        or a correction, anything at all.)"""
-        if ex.card_held:  # "कार्ड मुखिया जी के पास है" is understood: no need to wait for an LLM
-            return True
-        if target is None:
-            return bool(ex.found())
-        if target == "job_card":
-            return bool(ex.job_card and rules.valid_job_card(ex.job_card))
-        return bool(getattr(ex, target, None))
-
     def _extract_fields(self, text: str, ex: Extraction, target: str | None) -> Extraction:
-        """Rules first. v1.5.0: an LLM (if configured) is asked only when the rules missed, so a turn the rules
-        understand never waits for it; it has a hard time limit (LLM_TIMEOUT_SECONDS; on the phone
-        PHONE_LLM_TIMEOUT_SECONDS, as Twilio waits 5 s for each step of a trial call). When it answers in time its
-        values win and the rules fill the gaps; plain code in rules.py still validates everything."""
-        if not self.svc.llm_extract or self._rules_got(ex, target):
+        """Fill gaps in the current work request; identifiers stay on the speech/keypad path."""
+        if not self.svc.llm_extract or target == "job_card" or ex.card_held:
+            return ex
+        fields = ("names", "village", "days", "start_date")
+        if target:
+            fields = (target,)
+        elif self.state != "REQUEST" and ex.found():
+            return ex  # a single understood correction is enough
+        missing = {field for field in fields if not getattr(ex, field, None)}
+        if "days" in fields and has_conflicting_durations(text):
+            # The first duration may describe an earlier job. Ask again if the model times out.
+            missing.add("days")
+            ex.days = None
+        if not missing:
             return ex
         try:
             data = self.svc.llm_extract(text=text, target=target, today=self.today, lang=self.lang,
                                         channel=self.channel)
         except Exception:  # noqa: BLE001 - LLM problems must never break the call
             data = None
-        if not data:
+        if not isinstance(data, dict):
             return ex
-        self.extractor = "llm"
-        if data.get("names"):
-            ex.names = [{"name": n.get("name"), "rel": n.get("rel")} for n in data["names"] if n.get("name")]
-        if data.get("job_card"):
-            jc = str(data["job_card"]).upper().replace(" ", "")
-            ex.job_card = jc if rules.valid_job_card(jc) else ex.job_card
-            ex.job_card_heard = ex.job_card_heard or data["job_card"]
-        if data.get("village"):
+        if "names" in missing and isinstance(data.get("names"), list):
+            ex.names = [{"name": n["name"], "rel": n.get("rel") if isinstance(n.get("rel"), str) else None}
+                        for n in data["names"] if isinstance(n, dict) and isinstance(n.get("name"), str)
+                        and n["name"].strip()]
+        if "village" in missing and isinstance(data.get("village"), str) and data["village"].strip():
             ex.village = data["village"]
-        if data.get("start_date"):
+        if "start_date" in missing and isinstance(data.get("start_date"), str):
             try:
                 ex.start_date = date.fromisoformat(data["start_date"])
             except ValueError:
                 pass
-        if data.get("days") is not None:
+        if "days" in missing and str(data.get("days", "")).isascii() and str(data.get("days", "")).isdigit():
             try:
                 ex.days = int(data["days"])
             except (TypeError, ValueError):
                 pass
+        if any(getattr(ex, field, None) for field in missing):
+            self.extractor = "llm"
         return ex
 
     def _apply(self, ex: Extraction, target: str | None = None) -> tuple[list[str], list[tuple[str, str]]]:
@@ -774,9 +770,7 @@ class Call:
         return self._fail("pause_offer", "yesno", pre)
 
     def _keep_paused_date(self, pre: list):
-        """v1.6.0: the worker wants their own date although it falls in the farm pause. They still leave with a dated
-        receipt: the date they asked for is recorded, and the due date counts from the day after the pause, since
-        no work opens during it (said to the caller, printed on the receipt)."""
+        """Keep the worker's requested date and record the farm pause separately."""
         self.pause_kept = dict(self.pause or {})
         self.pause_cleared = True
         return self._proof(pre + [P.render("farm_pause_kept", self.lang)])
@@ -975,7 +969,7 @@ class Call:
             "start_date": start.isoformat() if start else None,
             "days": self.f["days"],
             # v1.6.0: no due date while the card is held; it is fixed (counted from today) when the number is added
-            "due_date": rules.due_date(now.date(), self._work_from(start)).isoformat() if start and not self._held()
+            "due_date": rules.due_date(now.date(), start).isoformat() if start and not self._held()
             else None,
             "shared_with_union": False,
             "callback_requested": False,
@@ -987,16 +981,10 @@ class Call:
         }
         if self._held():  # v1.6.0: who has the job card (head, panchayat, staff or other), for the letter
             rec["card_holder"] = self._held()
-        if self.pause_kept:  # v1.6.0: the asked date is inside this farm pause; the due date counts from after it
+        if self.pause_kept:
             rec["farm_pause"] = {"start": self.pause_kept["start"].isoformat(), "end": self.pause_kept["end"].isoformat(),
                                  "label": self.pause_kept.get("label", "")}
         return rec
-
-    def _work_from(self, start: date | None) -> date | None:
-        """The first day work can open: the asked date, or the day after a farm pause the worker kept it in."""
-        if start and self.pause_kept and self.pause_kept.get("end") and start <= self.pause_kept["end"]:
-            return self.pause_kept["end"] + timedelta(days=1)
-        return start
 
     def _proof(self, pre: list):
         # v1.6.0: with the card held, a dated receipt all the same, "incomplete" only until the number is added
@@ -1052,22 +1040,27 @@ class Call:
 
     def _log_work(self, n: int | None, pre: list):
         more = {"wages_unpaid": True} if self.wages_unpaid else {}
-        if not self.svc.add_checkin(self.request_id, self._checkin("yes", days=n, **more),
-                                    {"status": "work_given", "days_worked": n}):
+        rec = self.svc.add_checkin(self.request_id, self._checkin("yes", days=n, **more),
+                                   {"status": "work_given", "days_worked": n})
+        if not rec:
             return self._request_gone(pre)
         m = P.render("checkin_logged", self.lang, n=P.days_slot(n)) if n else P.render("checkin_logged_unknown",
                                                                                          self.lang)
-        return self._end(pre + [m] + self._wages_note() + [P.render("goodbye", self.lang)])
+        return self._work_checkin_end(rec, pre + [m])
 
-    def _wages_note(self) -> list:
-        """The work came but the wages didn't: note it for the helper (a sealed line in the record book) and say
-        what the law gives. The wage-delay claim needs the muster roll's closing date, which the helper adds."""
-        if not self.wages_unpaid:
-            return []
-        self.svc.update_case(self.request_id, {"wages": {"reported_unpaid_on": self.today.isoformat()}},
-                             "wages_reported")
+    def _work_checkin_end(self, rec: dict, msgs: list) -> dict:
+        files = {}
+        if self.wages_unpaid:
+            rec = self._note_unpaid_wages(rec)
+            msgs.append(P.render("wages_noted", self.lang))
+            files = self._letter("wages", rec)
+        return self._end(msgs + [P.render("goodbye", self.lang)], **({"letter": files} if files else {}))
+
+    def _note_unpaid_wages(self, rec: dict) -> dict:
+        rec = self.svc.update_case(self.request_id, {"wages": {"reported_unpaid_on": self.today.isoformat()}},
+                                   "wages_reported") or rec
         self.svc.update_request(self.request_id, {"callback_requested": True})
-        return [P.render("wages_noted", self.lang)]
+        return rec
 
     def _no_work(self, pre: list):
         rec = self.svc.get_request(self.request_id)
@@ -1187,6 +1180,9 @@ class Call:
         rec = self.svc.get_request(self.request_id)
         if not rec:
             return self._request_gone(pre)
+        if not rules.work_late(rec, self.today):
+            return self._end(pre + [P.render("still_time", self.lang, date=P.date_slot(rules.effective_due(rec))),
+                                    P.render("goodbye", self.lang)])
         try:
             files = self.svc.make_allowance(rec) or {}
         except Exception:  # noqa: BLE001 - the "no work" answer is already saved; a PDF problem must not stop the call
@@ -1236,7 +1232,7 @@ class Call:
                 return self._request_gone(pre)
             self.svc.update_case(self.request_id, {"resolved_on": self.today.isoformat()}, "resolved")
             self.wages_unpaid = self.wages_unpaid or ex.work_no_pay
-            return self._end(pre + [P.render("case_resolved", self.lang)] + self._wages_note() + [bye])
+            return self._work_checkin_end(rec, pre + [P.render("case_resolved", self.lang)])
         early = self._early(rec, self.which)
         if early:  # called before the deadline: the law still gives time, nothing is drafted
             self.svc.add_checkin(self.request_id, self._checkin("no", early=True), None)
@@ -1273,7 +1269,7 @@ class Call:
         rec = self.svc.add_checkin(self.request_id, self._checkin("no"), None)
         if not rec:
             return self._request_gone(pre)
-        files = self._letter("wages", rec)
+        files = self._letter("wages", self._note_unpaid_wages(rec))
         return self._end(pre + [P.render("wages_no", self.lang), bye], letter=files)
 
     def _stop_calls(self, pre: list):

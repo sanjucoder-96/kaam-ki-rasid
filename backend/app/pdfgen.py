@@ -7,6 +7,7 @@ render correctly with no system packages. A PNG thumbnail feeds the page preview
 from __future__ import annotations
 
 import functools
+import secrets
 import threading
 from datetime import date, datetime
 from pathlib import Path
@@ -22,6 +23,13 @@ FONT_DIR = Path(__file__).parent / "fonts"
 # PDFium (used for the PNG thumbnail) is not thread-safe, and calls now run in parallel,
 # so PDFs are made one at a time. Each takes well under a second.
 _PDF_LOCK = threading.Lock()
+
+
+def _new_pdf_path(path: Path) -> Path:
+    """Keep prior drafts available as historical files when a corrected copy is issued."""
+    if not path.exists():
+        return path
+    return path.with_stem(f"{path.stem}-{secrets.token_hex(8)}")
 
 
 def _one_at_a_time(fn):
@@ -77,7 +85,7 @@ L = {
         "po_title": "काम की माँग का आवेदन (सीधे कार्यक्रम अधिकारी को)",
         "po_to": "सेवा में,\nप्रखंड कार्यक्रम पदाधिकारी (कार्यक्रम अधिकारी)",
         "po_body": "हम नीचे लिखे लोग रोज़गार गारंटी क़ानून के तहत काम की माँग करते हैं। ग्राम पंचायत ने यह आवेदन नहीं लिया या तारीख़ वाली पावती नहीं दी, इसलिए अनुसूची II, पैरा 2(3) के तहत हम इसे सीधे आपको दे रहे हैं। कृपया इसकी तारीख़ वाली पावती दें।",
-        "po_due": "पावती की तारीख़ + 15 दिन, या काम शुरू होने की तारीख़ — जो बाद में हो",
+        "po_due": "पावती और माँगी गई शुरुआत की तारीख़ में जो बाद की हो, उसके 15 दिन बाद",
         "card_held": "{holder} के पास (मज़दूर के अनुसार) — नंबर बाद में जुड़ेगा",  # v1.6.0 item 7
         "card_held_due": "कार्ड नंबर जुड़ने पर तय होगी, माँग की तारीख़ से गिनकर",  # v1.6.0 item 7
         "holders": {"head": "मुखिया / सरपंच", "panchayat": "ग्राम पंचायत", "staff": "पंचायत सचिव / रोज़गार सेवक", "other": "मेट / ठेकेदार / कोई और"},  # v1.6.0 item 7
@@ -128,7 +136,7 @@ L = {
         "po_title": "କାମ ମାଗଣି ଆବେଦନ (ସିଧାସଳଖ କାର୍ଯ୍ୟକ୍ରମ ଅଧିକାରୀଙ୍କୁ)",
         "po_to": "ପ୍ରତି,\nବ୍ଲକ କାର୍ଯ୍ୟକ୍ରମ ଅଧିକାରୀ",
         "po_body": "ଆମେ ତଳେ ଲେଖାଥିବା ବ୍ୟକ୍ତିମାନେ ରୋଜଗାର ଗ୍ୟାରେଣ୍ଟି ଆଇନ ଅଧୀନରେ କାମ ମାଗୁଛୁ। ଗ୍ରାମ ପଞ୍ଚାୟତ ଏହି ଆବେଦନ ନେଲେ ନାହିଁ କିମ୍ବା ତାରିଖ ଥିବା ପ୍ରାପ୍ତି ସ୍ୱୀକାର ଦେଲେ ନାହିଁ, ତେଣୁ ଅନୁସୂଚୀ II, ଅନୁଚ୍ଛେଦ 2(3) ଅଧୀନରେ ଆମେ ଏହାକୁ ସିଧାସଳଖ ଆପଣଙ୍କୁ ଦେଉଛୁ। ଦୟାକରି ଏହାର ତାରିଖ ଥିବା ପ୍ରାପ୍ତି ସ୍ୱୀକାର ଦିଅନ୍ତୁ।",
-        "po_due": "ପ୍ରାପ୍ତି ସ୍ୱୀକାର ତାରିଖ + 15 ଦିନ, କିମ୍ବା କାମ ଆରମ୍ଭ ତାରିଖ — ଯାହା ପରେ",
+        "po_due": "ପ୍ରାପ୍ତି କିମ୍ବା ମାଗିଥିବା ଆରମ୍ଭ ତାରିଖ ମଧ୍ୟରୁ ପରବର୍ତ୍ତୀ ତାରିଖର 15 ଦିନ ପରେ",
         "card_held": "{holder} ପାଖରେ (ଶ୍ରମିକଙ୍କ କହିବା ଅନୁସାରେ) — ନମ୍ବର ପରେ ଯୋଡ଼ାଯିବ",  # v1.6.0 item 7
         "card_held_due": "କାର୍ଡ ନମ୍ବର ଯୋଡ଼ାହେଲେ ସ୍ଥିର ହେବ, ମାଗଣି ତାରିଖରୁ ଗଣି",  # v1.6.0 item 7
         "holders": {"head": "ସରପଞ୍ଚ", "panchayat": "ଗ୍ରାମ ପଞ୍ଚାୟତ", "staff": "ପଞ୍ଚାୟତ ସଚିବ / ରୋଜଗାର ସେବକ", "other": "ମେଟ / ଠିକାଦାର / ଅନ୍ୟ କେହି"},  # v1.6.0 item 7
@@ -375,7 +383,8 @@ def make_application(rec: dict, out_dir: Path, verify: dict | None = None, to_po
     doc.ln(2)
     doc.rule(1)
     start = date.fromisoformat(rec["start_date"]) if rec.get("start_date") else None
-    due = rules.effective_due(rec)  # (a card added later: the due date from its sealed line)
+    saved_due = rules._d(rec.get("due_date")) or rules._d(rules.card_added(rec).get("due_date"))
+    due = saved_due  # original work demand retains the deadline recorded when it was made
     held = rec.get("incomplete_reason") == "card_held" and not rules.job_card_of(rec)
     holder = t["holders"].get(rec.get("card_holder") or "panchayat", t["holders"]["panchayat"])
     job = rules.job_card_of(rec) or (t["card_held"].format(holder=holder) if held else
@@ -408,11 +417,11 @@ def make_application(rec: dict, out_dir: Path, verify: dict | None = None, to_po
         _seal_strip(doc, verify, rec["id"])
     _footer(doc, t["footer"], rec["id"])
     if to_po:
-        pdf_path = out_dir / f"{rec['id']}-aavedan-po.pdf"
+        pdf_path = _new_pdf_path(out_dir / f"{rec['id']}-aavedan-po.pdf")
         doc.output(str(pdf_path))
         return {"po_application_pdf": str(pdf_path)}
-    pdf_path = out_dir / f"{rec['id']}-aavedan.pdf"
-    png_path = out_dir / f"{rec['id']}-aavedan.png"
+    pdf_path = _new_pdf_path(out_dir / f"{rec['id']}-aavedan.pdf")
+    png_path = pdf_path.with_suffix(".png")
     doc.output(str(pdf_path))
     _thumbnail(pdf_path, png_path)
     return {"application_pdf": str(pdf_path), "application_png": str(png_path)}
@@ -444,7 +453,8 @@ def make_allowance(rec: dict, out_dir: Path, settings: dict, verify: dict | None
     doc.row(t["start"], _date_text(start, lang))
     doc.row(t["days"], f"{rec.get('days') or '—'} {t['days_unit']}")
     doc.row(t["due"], _date_text(due, lang))
-    no_calls = [c for c in rec.get("checkins") or [] if c.get("answer") == "no"]
+    no_calls = [c for c in rec.get("checkins") or [] if c.get("answer") == "no" and c.get("which") == "due"
+                and not c.get("early") and (rules._d(c.get("t")) or date.min) >= due]
     if no_calls:
         doc.row(t["a_check"], "\n".join(t["a_check_val"].format(t=_dt_text(c["t"], lang)) +
                                         (t["demo_tag"] if c.get("demo_date") else "") for c in no_calls))
@@ -468,6 +478,6 @@ def make_allowance(rec: dict, out_dir: Path, settings: dict, verify: dict | None
     if verify and doc.get_y() + 3 + SEAL_H <= doc.h - 18:
         _seal_strip(doc, verify, rec["id"], title=t["v_of"].format(rid=rec["id"]), title_en="Check the original receipt")
     _footer(doc, t["footer"], rec["id"])
-    pdf_path = out_dir / f"{rec['id']}-bhatta.pdf"
+    pdf_path = _new_pdf_path(out_dir / f"{rec['id']}-bhatta.pdf")
     doc.output(str(pdf_path))
     return {"allowance_pdf": str(pdf_path)}
