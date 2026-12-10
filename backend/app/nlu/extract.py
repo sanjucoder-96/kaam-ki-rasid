@@ -10,13 +10,17 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from .dates import DateHit, find_bare_day, find_date, month_of, weekday_of
-from .lexicon import (ALSO_WORDS, CARD_WORDS, CONJ, COPULA, DASH_WORDS, DAY_UNIT_WORDS, DELETE_OBJECT, DELETE_VERB,
-                      DIGIT_WORDS, FIELD_MENTIONS, FROM_WORDS, JC_FILLER, JOB_CARD_ANCHOR, LANG_IN, LANG_VERBS,
+from .lexicon import (ALSO_WORDS, APP_OBJECT, AUTHORITY, CARD_WORDS, CONFUSED_PHRASES, CONJ, COPULA, DASH_WORDS, DAY_UNIT_WORDS,
+                      DELETE_OBJECT, DELETE_VERB, DIGIT_WORDS, GOT_PHRASES, MONEY_WORDS, REPEAT_ALONE, REPEAT_PHRASES,
+                      SAY_VERBS, WORK_WORDS, FIELD_MENTIONS, FROM_WORDS, JC_FILLER, JOB_CARD_ANCHOR, LANG_IN, LANG_VERBS,
                       LANG_WORDS, LETTER_NAMES, MONTH_UNIT_WORDS, NAME_WORDS, NEG_ENDINGS, NO_WORDS, NOTHING_PHRASES,
                       NUMBER_WORD, OFF_TOPIC, ORDINAL_WORDS, POSSESSIVES, REFUSE_PHRASES, RELATIONS, SELF_NO_COPULA,
                       SELF_PRONOUNS, SENSITIVE, SLASH_WORDS, SPEAKING, STATE_CODES, STOP_FIRM, STOP_OBJECT, STOP_SOFT,
                       STOP_VERB, STOPWORDS, TO_PERSON, VILLAGE_WORDS, WEEK_UNIT_WORDS, YES_STRONG, YES_WEAK)
 from .normalize import Token, detect_script_language, key, stems, tokenize
+from .lexicon import HUNDRED, NEG_TAKE, NOT_WORDS, REFUSE_WORDS, TAKE_VERBS
+from .lexicon import (HELD_AT, HELD_NOT, HELD_VERBS, HOLDER_ROLE, IN_WORDS, IS_WORDS, JOB_CARD_ANCHOR as _JC_ANCHOR,
+                      RETURN_VERBS)
 from .numbers import is_number_token, parse_number_at, word_value
 
 _TO = {"ko", "को", "ke", "के", "କୁ", "ku"}
@@ -47,9 +51,18 @@ class Extraction:
     start_date_kind: str | None = None
     days: int | None = None
     yes_no: str | None = None                # "yes" | "no"
+    confused: bool = False                   # "समझ नहीं आया", "पता नहीं", "తెలియదు": never read as a no
+    confused_only: bool = False              # nothing but confusion (or "say again"): no field is in these words
+    repeat: bool = False                     # "फिर से बोलिए", "మళ్ళీ చెప్పండి": say the question again
+    work_no_pay: bool = False                # "काम मिला पर पैसा नहीं मिला": work came, the wages didn't
+    pay_no: bool = False                     # the wages (money) didn't come
+    work_said: bool = False                  # the answer names the work itself ("काम", "పని", "ಕೆಲಸ", "କାମ")
     nothing_wrong: bool = False
     delete_request: bool = False
     stop_calls: bool = False                 # "ab call mat karo"
+    refused: bool = False                    # v1.6.0: "पंचायत ने आवेदन नहीं लिया", "పావతి ఇవ్వలేదు": the application refused
+    card_held: str | None = None             # v1.6.0: "कार्ड मुखिया जी के पास है": who holds the job card (head,
+                                             # panchayat, staff or other); the call goes on without its number
     sensitive: bool = False
     off_topic: bool = False
     mentions: set[str] = field(default_factory=set)
@@ -161,6 +174,16 @@ def parse_job_card(tokens: list[Token], start: int, used: set[int]) -> tuple[str
             continue
         if k in SLASH_WORDS:
             units.append(("S", "/", j))
+        elif (units and any(u[0] == "S" for u in units) and not k.isdigit()
+              and (k not in DIGIT_WORDS or (j + 1 < len(tokens) and tokens[j + 1].key in HUNDRED))
+              and parse_number_at(tokens, j) is not None):
+            # after the slash a family number can be said as a word: "थर्टी वन" (31), "इकतीस", "दो सौ पैंतालीस"
+            value, n = parse_number_at(tokens, j)
+            units.append(("D", str(value), j))
+            for extra in range(1, n):
+                units.append(("_", "", j + extra))
+            j += n
+            continue
         elif k in DASH_WORDS:
             units.append(("-", "-", j))
         elif k.isdigit():
@@ -200,7 +223,7 @@ def parse_job_card(tokens: list[Token], start: int, used: set[int]) -> tuple[str
             cur = ""
 
     for typ, val, _ in units:
-        if typ == "L":
+        if typ in ("L", "_"):
             continue
         if typ == "D":
             flush()
@@ -411,6 +434,9 @@ def classify_yes_no(tokens: list[Token]) -> str | None:
     for i, k in enumerate(keys):
         if any(tuple(keys[i:i + len(p)]) == p for p in REFUSE_PHRASES):
             return "no"  # "रहने दो", "cancel", "ବାଦ୍ ଦିଅ", "వదిలేయండి", "ಬಿಟ್ಟುಬಿಡಿ": a polite no
+        if any(tuple(keys[i:i + len(p)]) == p for p in GOT_PHRASES):
+            nxt = keys[i + 2] if i + 2 < len(keys) else None
+            return "no" if nxt in NO_WORDS else "yes"  # "मिल गया" (got it)
         if k in YES_STRONG:
             nxt = keys[i + 1] if i + 1 < len(keys) else None
             if nxt in NO_WORDS and k not in {"haan", "हां", "हा", "ha", "han", "haa", "ହଂ"}:
@@ -420,6 +446,144 @@ def classify_yes_no(tokens: list[Token]) -> str | None:
             return "no"  # "దొరకలేదు" (didn't get), "ಸಿಕ್ಕಿಲ್ಲ" (didn't get), "ಮಾಡಬೇಡಿ" (don't)
     if any(k in YES_WEAK for k in keys):
         return "yes"
+    return None
+
+
+def _phrase_positions(keys: list[str], phrases: list[tuple[str, ...]]) -> set[int]:
+    out: set[int] = set()
+    for i in range(len(keys)):
+        for p in phrases:
+            if tuple(keys[i:i + len(p)]) == p:
+                out.update(range(i, i + len(p)))
+    return out
+
+
+# Words that add nothing to a "say again" or "I didn't understand": "फिर से बोलिए ना", "समझ नहीं आया जी".
+_SOFTENERS = {key(w) for w in (
+    "जी", "ji", "ना", "na", "naa", "please", "plz", "pls", "ज़रा", "जरा", "zara", "jara", "थोड़ा", "thoda", "आप", "aap",
+    "आपने", "एक", "बार", "baar", "sir", "सर", "madam", "मैडम", "भैया", "दीदी", "bhaiya", "didi", "मुझे", "mujhe",
+    "हमको", "hamko", "हमें", "हम", "मैं", "main", "आया", "आयी", "आई", "aaya", "aya", "aayi", "रहा", "रही", "है",
+    "hai", "कि", "ki", "क्या", "kya", "దయచేసి", "అండి", "నాకు", "ಸ್ವಲ್ಪ", "ದಯವಿಟ್ಟು", "ನನಗೆ", "ರೀ",
+    "ଟିକେ", "ଦୟାକରି", "ମୋତେ", "ମୁଁ", "ଆଜ୍ଞା")}
+
+
+def _confusion(tokens: list[Token]) -> tuple[bool, str | None, bool]:
+    """'समझ नहीं आया', 'पता नहीं', 'అర్థం కాలేదు', 'ಗೊತ್ತಿಲ್ಲ', 'ଜାଣିନି': (confused, yes/no of the rest, nothing else
+    said). A real answer around it still counts: 'काम नहीं मिला, पता नहीं क्यों' is a no."""
+    keys = [t.key for t in tokens]
+    hit = _phrase_positions(keys, CONFUSED_PHRASES)
+    if not hit:
+        return False, classify_yes_no(tokens), False
+    rest = [t for i, t in enumerate(tokens) if i not in hit]
+    content = [t for t in rest if t.key not in _SOFTENERS and t.key not in YES_STRONG and t.key not in YES_WEAK
+               and t.key not in NO_WORDS]
+    if not content:
+        return True, None, True  # "नहीं, समझ नहीं आया", "हाँ, पता नहीं": confusion, not an answer
+    yn = classify_yes_no(rest)
+    return (yn is None), yn, False
+
+
+def _repeat(tokens: list[Token]) -> bool:
+    """'फिर से बोलिए', 'दोबारा', 'मళ్ళీ చెప్పండి', 'ಮತ್ತೆ ಹೇಳಿ', 'ପୁଣି କୁହନ୍ତୁ', or a bare 'क्या?' / 'ఏమిటి?'.
+    'फिर से काम चाहिए' (work again) is not one: everything else said must be a verb of saying or a softener."""
+    keys = [t.key for t in tokens]
+    if len(keys) == 1 and keys[0] in REPEAT_ALONE:
+        return True
+    hit = _phrase_positions(keys, REPEAT_PHRASES)
+    if not hit:
+        return False
+    rest = [k for i, k in enumerate(keys) if i not in hit]
+    return all(k in SAY_VERBS or k in _SOFTENERS for k in rest)
+
+
+def _work_and_wages(tokens: list[Token]) -> tuple[bool, bool, str | None]:
+    """'काम मिला पर पैसा नहीं मिला' -> (work_no_pay=True, pay_no=True, 'yes'): the work came, the wages didn't.
+    Returns (work_no_pay, pay_no, yes/no for the work) or (False, False, None) when no money is mentioned."""
+    keys = [t.key for t in tokens]
+    money = [i for i, k in enumerate(keys) if k in MONEY_WORDS]
+    if not money:
+        return False, False, None
+    m0 = money[0]
+    work = [i for i, k in enumerate(keys) if k in WORK_WORDS]
+    if work:
+        w0 = work[0]
+        work_part, money_part = (tokens[w0:m0], tokens[m0:]) if w0 < m0 else (tokens[w0:], tokens[m0:w0])
+    else:
+        work_part, money_part = tokens[:m0], tokens[m0:]
+    wy, my = classify_yes_no(work_part), classify_yes_no(money_part)
+    if wy == "yes" and my == "no":
+        return True, True, "yes"
+    return False, my == "no", wy
+
+
+def _refused(keys: list[str]) -> bool:
+    """v1.6.0: 'पंचायत ने आवेदन नहीं लिया', 'मुखिया ने मना कर दिया', 'पावती नहीं दी', 'అర్జీ తీసుకోలేదు',
+    'ರಸೀದಿ ಕೊಡಲಿಲ್ಲ', 'ଆବେଦନ ନେଲେ ନାହିଁ': the panchayat would not take the application or give a dated receipt.
+    'काम देने से मना कर दिया' (no work) and 'आवेदन ले लिया पर काम नहीं दिया' are not refusals."""
+    objs = [i for i, k in enumerate(keys) if _in(k, APP_OBJECT)]
+    work = [i for i, k in enumerate(keys) if k in WORK_WORDS or k in MONEY_WORDS]
+    if any(_in(k, REFUSE_WORDS) for k in keys):
+        if objs:
+            return True
+        if any(_in(k, AUTHORITY) for k in keys) and not work:
+            return True
+    for i in objs:
+        after = keys[i + 1: i + 4]
+        cut = next((j for j, k in enumerate(after) if k in WORK_WORDS or k in MONEY_WORDS), len(after))
+        after = after[:cut]
+        if any(_in(k, NEG_TAKE) for k in after):
+            return True
+        if any(k in TAKE_VERBS for k in after) and any(k in NOT_WORDS for k in after):
+            return True
+    return False
+
+
+def _holder(k: str) -> tuple[str | None, bool]:
+    """The role of a holder word, and whether it carried a locative ending ("పంచాయతీలో", "ಪಂಚಾಯಿತಿಯಲ್ಲಿ", "ପଞ୍ଚାୟତରେ")."""
+    if k in HOLDER_ROLE:
+        return HOLDER_ROLE[k], k.endswith(("లో", "ಲ್ಲಿ", "ରେ"))
+    for b in stems(k):
+        if b in HOLDER_ROLE:
+            return HOLDER_ROLE[b], k.endswith(("లో", "ಲ್ಲಿ", "ରେ"))
+    return None, False
+
+
+def _card_held(keys: list[str], target: str | None) -> str | None:
+    """v1.6.0 item 7: 'कार्ड मुखिया जी के पास है', 'जॉब कार्ड पंचायत में जमा है', 'mukhiya ne card rakh liya',
+    'मुखिया ने कार्ड नहीं दिया', 'కార్డు సర్పంచ్ దగ్గర ఉంది', 'జాబ్ కార్డు పంచాయతీలో ఉంది', 'ಕಾರ್ಡ್ ಅಧ್ಯಕ್ಷರ ಬಳಿ ಇದೆ',
+    'ಕಾರ್ಡ್ ಪಂಚಾಯಿತಿಯಲ್ಲಿ ಇದೆ', 'କାର୍ଡ ସରପଞ୍ଚଙ୍କ ପାଖରେ ଅଛି': the job card is with the panchayat (or a mate,
+    contractor ...). Returns who holds it: "head", "panchayat", "staff" or "other". Needs the card named (or the job
+    card question asked) and someone who holds it; 'मुखिया के पास नहीं है' (not with the mukhiya) is not this."""
+    if target != "job_card" and not any(_in(k, CARD_WORDS) or k in _JC_ANCHOR for k in keys):
+        return None
+    role, at = None, None
+    for i, k in enumerate(keys):
+        r, _ = _holder(k)
+        if r:
+            role, at = r, i
+            break
+    if role is None:
+        return None
+    n = len(keys)
+    for i, k in enumerate(keys):
+        after = keys[i + 1: i + 3]
+        if k in HELD_AT and not any(w in HELD_NOT for w in after):
+            return role
+        if k in HELD_VERBS and not any(w in HELD_NOT for w in keys[max(0, i - 1): i + 2]):
+            return role
+    _, loc = _holder(keys[at])
+    nxt = keys[at + 1: at + 4]
+    if (loc or (nxt and nxt[0] in IN_WORDS)) and any(w in IS_WORDS for w in nxt) and not any(w in HELD_NOT for w in nxt):
+        return role  # "पंचायत में है", "పంచాయతీలో ఉంది"
+    # "मुखिया ने कार्ड नहीं दिया / वापस नहीं किया", "సర్పంచ్ కార్డు ఇవ్వలేదు": the holder won't give it back
+    if any(_in(k, NEG_TAKE) for k in keys[at + 1:]):
+        return role
+    rest = keys[at + 1:]
+    if any(k in TAKE_VERBS or k in RETURN_VERBS for k in rest) and any(k in NOT_WORDS for k in rest):
+        return role
+    # "कार्ड मुखिया को दे दिया", "మేము సర్పంచ్కి ఇచ్చాము": given to the holder
+    if at + 1 < n and keys[at + 1] in {"को", "ko"} and any(k in {"दे", "दिया", "दी", "de", "diya", "di"} for k in rest):
+        return role
     return None
 
 
@@ -482,10 +646,21 @@ def extract(text: str, today: date, target: str | None = None) -> Extraction:
     ex = Extraction(tokens=tokens)
     ex.script_lang = detect_script_language(text)
     ex.lang_request = lang_request(tokens)
-    ex.yes_no = classify_yes_no(tokens)
+    ex.confused, ex.yes_no, ex.confused_only = _confusion(tokens)
+    if _repeat(tokens):  # "फिर से बोलिए ना": the "ना" is a softener here, not a no
+        ex.repeat, ex.confused, ex.yes_no, ex.confused_only = True, False, None, False
+    ex.work_said = any(k in WORK_WORDS for k in keys)
+    if not ex.confused and not ex.repeat:
+        ex.work_no_pay, ex.pay_no, work_yn = _work_and_wages(tokens)
+        if ex.work_no_pay:
+            ex.yes_no = "yes"  # the work came; the wages are a separate complaint
+        elif work_yn == "no":
+            ex.yes_no = "no"
     ex.nothing_wrong = any(_has_phrase(keys, p) for p in NOTHING_PHRASES)
     ex.delete_request = _delete_request(keys)
     ex.stop_calls = _stop_calls(keys)
+    ex.refused = not ex.repeat and _refused(keys)
+    ex.card_held = None if (ex.repeat or ex.confused_only) else _card_held(keys, target)
     ex.sensitive = any(k in SENSITIVE for k in keys)
     ex.off_topic = any(k in OFF_TOPIC for k in keys)
     for f, words in FIELD_MENTIONS.items():
@@ -495,8 +670,13 @@ def extract(text: str, today: date, target: str | None = None) -> Extraction:
         ex.mentions.add("start_date")
     if ex.sensitive or ex.delete_request:
         return ex
+    if ex.repeat or ex.confused_only:
+        # v1.5.0: "फिर से बोलिए" at the village question was the village "फिर", and "समझ नहीं आया" at the name
+        # question the names "समझ" and "आया". These words hold no name, village, date or number.
+        return ex
 
-    used: set[int] = set()
+    # the words of "पता नहीं" / "फिर से" around a real answer are never part of it ("पता नहीं, रामपुर" is Rampur)
+    used: set[int] = set(_phrase_positions(keys, CONFUSED_PHRASES)) | set(_phrase_positions(keys, REPEAT_PHRASES))
 
     jc, heard, span = _find_job_card(tokens, target, used)
     if span:

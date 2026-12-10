@@ -4,8 +4,14 @@ It sends the same signed webhooks Twilio would send to a running Kaam Ki Rasid, 
 and sends back what you type. The call also shows up live on the dashboard (Receipts tab), so a rehearsal looks
 like the real thing. Only the Python standard library is needed.
 
-    TWILIO_AUTH_TOKEN=any-test-token  (the same value the app was started with)
-    python backend/tools/phone_sim.py --url http://localhost:8080
+Run it inside the app's container, so it signs with the token the app has:
+
+    docker compose exec app python tools/phone_sim.py --url http://localhost:8000
+
+Never `export TWILIO_AUTH_TOKEN=...` (or `$env:TWILIO_AUTH_TOKEN=...`) in the terminal you start Docker Compose
+from: Compose takes a token set in the terminal over the one in .env, so the app would get it instead of the real
+one. A rehearsal that passes here only shows that this script and the app use the same token; whether Twilio signs
+with that token is what tools/twilio_check.py checks.
 
 Type what the caller says (Hindi in Devanagari or Latin script), or:
     k:1          press keys (k:05*002*014*001*245 for a job card, k:1412 for 14 Dec, k:14 for 14 days)
@@ -25,7 +31,7 @@ import sys
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
-from urllib.parse import urlencode, urljoin
+from urllib.parse import urlencode, urljoin, urlsplit
 
 
 def sign(token: str, url: str, params: dict) -> str:
@@ -41,8 +47,8 @@ def post(url: str, signed_url: str, token: str, params: dict) -> ET.Element | No
         with urllib.request.urlopen(req, timeout=30) as r:
             text = r.read().decode("utf-8")
     except urllib.error.HTTPError as e:
-        sys.exit(f"The app answered {e.code}: {e.read()[:200]!r}. Is TWILIO_AUTH_TOKEN the same as the app's, and "
-                 f"--public the address the app thinks it has (Settings > public address)?")
+        sys.exit(f"The app answered {e.code}: {e.read()[:200]!r}. Is --token the app's TWILIO_AUTH_TOKEN, and "
+                 f"--public the address the app is reached on? The app's log says which URLs it checked.")
     return ET.fromstring(text) if text.strip() else None
 
 
@@ -53,6 +59,7 @@ def main() -> None:
     ap.add_argument("--token", default=os.environ.get("TWILIO_AUTH_TOKEN", ""), help="default: $TWILIO_AUTH_TOKEN")
     ap.add_argument("--from", dest="frm", default="+919876543210", help="the caller's number")
     ap.add_argument("--script", help="answers separated by |, instead of typing them")
+    ap.add_argument("--lang", default="", help="call /phone/voice?lang=<this> (hi, te, kn), as a one-language number does")
     a = ap.parse_args()
     if not a.token:
         sys.exit("Set TWILIO_AUTH_TOKEN (the same value the app was started with) or pass --token.")
@@ -63,10 +70,15 @@ def main() -> None:
             "CallStatus": "in-progress", "Direction": "inbound", "CallerName": ""}
 
     def hit(path: str, **extra) -> ET.Element | None:
-        return post(urljoin(local + "/", path.lstrip("/")), urljoin(public + "/", path.lstrip("/")), a.token,
-                    {**base, **extra})
+        signed_url = urljoin(public + "/", path)
+        target = urlsplit(signed_url)
+        origin = urlsplit(public)
+        if (target.scheme, target.netloc) != (origin.scheme, origin.netloc):
+            sys.exit("The app returned a callback on a different origin. Check its public URL.")
+        local_url = local + target.path + ("?" + target.query if target.query else "")
+        return post(local_url, signed_url, a.token, {**base, **extra})
 
-    root = hit("/phone/voice", CallStatus="ringing")
+    root = hit("/phone/voice" + (f"?lang={a.lang}" if a.lang else ""), CallStatus="ringing")
     while root is not None:
         for el in root.iter():
             if el.tag == "Say":

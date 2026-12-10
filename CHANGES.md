@@ -1,5 +1,145 @@
 # Changes for the final round
 
+## Version 1.6.1 (9 Dec 2026): a letter to the Ombudsperson never says "no work by" a date still to come
+
+Built on 1.6.0, which it includes. One fix found in the worker-scenario walkthrough the same evening, and two found while fixing it. 553 tests pass (541 in 1.6.0) on Python 3.12 and 3.13.
+
+- **The bug.** The letter to the district Ombudsperson can be drafted as soon as the panchayat refuses an application. In 1.6.0 it always said “we got no work by <the due date>” and asked for the allowance, so for a refusal on 10 December with work due by 25 December the letter, dated 10 December, said “25 दिसंबर तक हमें काम नहीं मिला”. The stage beat “the panchayat refused it” (at the *5 days before* call) followed by the Ombudsperson button showed exactly this.
+- **Now.** Before the due date the letter is a complaint about the refusal only: “the panchayat did not take the application or give a dated receipt”, asking for the application to be registered with a dated receipt and work within 15 days of it, and for action under Sec. 27. It cites Sch. II 2(1) and 2(3), Sec. 11(1), Sch. I 28(e) and 29, and Grievance Rules 4(4)-(5), with no allowance and no due-date row. Once the due date has passed (or on the due date, after a “no work” answer on that day's call) it is the complaint about late work and the allowance, as before. In all four languages. Before the due date a complaint alone, with no refusal, gets no letter to the Ombudsperson (the dashboard says why), nor does a receipt where work was given.
+- **Letters after a demo call.** A check-in call that jumps ahead to its deadline (the *demo* buttons) saves its facts as of that day. A letter drafted afterwards from the dashboard was dated today, so it could quote a refusal or complaint dated after the letter itself. It is now dated as of that call's day and carries the usual demo line. Without demo calls nothing changes.
+- **Two-line labels in the PDFs.** A table label that wraps onto a second line (some Telugu, Kannada and Odia labels, such as “the panchayat didn't take the application”) ran into the next row. Rows now grow to fit. Every PDF keeps its page count.
+
+### Upgrading from 1.6.0
+
+Unzip `kaam-ki-rasid-final-v6.1.zip` into a new folder (keep the old ones), copy your `.env` into it, run `docker compose up -d --build --force-recreate`, then press Ctrl+Shift+R once in Chrome. Nothing else changes.
+
+### Not tested
+
+The new Odia, Telugu and Kannada letter lines with a native speaker ([docs/native-review-te-kn.md](docs/native-review-te-kn.md), section 0).
+
+## Version 1.6.0 (9 Dec 2026): ignored, refused, stamped or the card kept back: a next step for each
+
+Built on 1.5.0, which it includes. The four remaining items of the 9 Dec audit, plus one fix from the worker-scenario walkthrough. 541 tests pass (445 in 1.5.0) on Python 3.12 and 3.13, and the browser suites pass in headless Chrome.
+
+### The panchayat ignored it or refused it
+
+- **The allowance in rupees.** After “नहीं” on the due-date call the agent now says what the law gives, worked out in code: “If you get no work for the 14 days you asked for, by law it comes to at least 1050 rupees.” Sec. 11(2): at least a quarter of the wage rate for the first 30 days, at least half after; the rate is the state's notified rate in Settings. The allowance application prints the same working (days × rate × fraction).
+- **The complaint in two sentences before the yes.** “If you say yes, the complaint will say that you asked for work on 13 December and got none by 28 December, and it will ask the block office for work and the allowance.” Only then: “Shall we prepare …?”
+- **“पंचायत ने आवेदन नहीं लिया”.** A refusal at a check-in is understood in Hindi, Hinglish, Odia, Telugu and Kannada (“मुखिया ने मना कर दिया”, “పావతి ఇవ్వలేదు”, “ರಸೀದಿ ಕೊಡಲಿಲ್ಲ”, “ଆବେଦନ ନେଲେ ନାହିଁ”). The agent says: “The panchayat must accept every application and give a dated receipt. Refusing is against the law. You can also apply directly to the block Programme Officer.” On a yes, and only then, it drafts the same application addressed to the block Programme Officer (Sch. II para 2(3)) and a refusal complaint (Sch. II 2(1), Sch. I 28(e), Sec. 27, Grievance Rules 4(3) to 4(5)). “काम देने से मना कर दिया” is still a no-work answer, not a refusal of the application.
+- **A letter to the district Ombudsperson** (Sch. I para 29), from the dashboard, for any receipt that is late, refused or already complained of.
+- **The grievance rules in the complaint letters.** Rule 4(3): a paper complaint goes on the portal the same or the next working day. 4(4): the acknowledgment carries a registration number, the date and the receiving officer's designation. 4(5): no refusal for language, manner or a procedural defect.
+- **Settings › Printed papers and grievance day.** When the helper's name and pickup place are filled in, the call ends with “You can collect the printed application from Sunita: the school, 10 to 1.” When the weekly grievance day (Sch. I 28(a)) is set, a complaint call adds “There is a grievance day every Monday. You can also raise your complaint in person that day.” Left empty, nothing is said.
+
+### Stamped, refused or neither
+
+- Each receipt on the dashboard has an **Application at the panchayat** form: the date on the office's dated receipt, or the date it was refused. Each change is a sealed line in the record book; the receipt itself never changes, so its check page stays green.
+- **The 15 days run from the stamp date** once it is entered (Sec. 11(1): from receipt of the application), and so do the allowance, complaint and later clocks. Until then the due date counted from the call is shown as provisional. A refusal shows as a late step in the timeline, with buttons for the block-office application, the refusal complaint and the Ombudsperson letter.
+
+### A caller who already has a receipt
+
+- On the phone line, a caller whose number has a receipt hears “Namaste, I am Kaam Ki Rasid. Am I speaking with Ramesh?” first. Only after a yes do they hear the status, and only the status (“On your receipt KKR-0001, a complaint was filed on 28 December.”): no job card, village or family names. Then “Do you want to ask for work again? If you say yes, this call will also be recorded as proof.” That yes is the consent. A “no” to the name means someone else is on the phone: they hear nothing about the receipt and get the usual consent question.
+- **Settings › Call › greet returning callers by name:** phone line only (the default), the call screen too (for a demo), or off. On the phone a returning caller's call takes one more step.
+
+### The job card is with the mukhiya
+
+- “कार्ड मुखिया जी के पास है”, “mukhiya ne rakh liya”, “कार्ड पंचायत में जमा है”, “मुखिया ने कार्ड नहीं दिया”, “కార్డు సర్పంచ్ దగ్గర ఉంది”, “ಕಾರ್ಡ್ ಪಂಚಾಯಿತಿಯಲ್ಲಿ ಇದೆ”, “କାର୍ଡ ସରପଞ୍ଚଙ୍କ ପାଖରେ ଅଛି” are understood at the card question or in the first answer, along with who holds it (the head of the panchayat, the panchayat, its staff, or a mate or contractor). “कार्ड मुखिया के पास नहीं है” is not.
+- **The call carries on**: “That's all right. Your request is recorded with today's date even without the card; the card number can be added later.” The read-back says “Job card: with the panchayat, number to be added later.” The worker leaves with a dated receipt and an application that says who holds the card. Before, this answer failed twice and the call ended with an incomplete receipt holding only the name.
+- **The due date waits for the number.** The call ends with “Once the card number is added, the date for work will be fixed, counted from today. A union volunteer can write to the block office to get the card back.” On the dashboard the helper types the number in **Job card with the panchayat**; it goes in as a sealed line of its own, the due date is counted from the day the worker asked, and the check-in calls open.
+- **Letter: return the job card.** To the block Programme Officer: return the card within 15 days or issue a duplicate; don't hold up the demand for want of the card; act under Sec. 27; acknowledge with a date and number. It cites Sch. II para 1(4) (card within 15 days of registration), 2(1) and Sec. 27, in all four languages. The Act has no clause on who keeps the card; the letter says the card is issued to the household and asks for it back.
+
+### From the worker-scenario walkthrough
+
+- **A date kept inside a farm pause.** A worker who said “no” to the pause offer twice, or gave another date inside the pause, never got a receipt. Now the second time the date they asked for is recorded (“All right, I am recording the date you gave. Work does not open during the pause, so the date for work counts from when the pause ends.”), and the due date counts from the day after the pause. That last part is the app's reading of Sec. 6 (no work starts or runs during the pause); the Act doesn't say how the pause affects the 15 days.
+- **The pause dates are samples.** The playbook now says so on stage: Bihar's 2026 pause (22 Oct to 10 Dec) was lifted by an order of 21 Oct.
+
+### Upgrading from 1.5.0
+
+1. Unzip `kaam-ki-rasid-final-v6.zip` into a new folder (keep the 1.5.0 folder) and copy your `.env` into it.
+2. `docker compose up -d --build --force-recreate`, then press Ctrl+Shift+R once in Chrome.
+3. Optional, in Settings: the helper's name, pickup place and hours, the weekly grievance day, and whether to greet returning callers on the call screen too.
+
+### Not tested
+
+A live Twilio call (the returning-caller greeting is tested with simulated, signed webhooks), the real process at a panchayat or block office, and the new Odia, Telugu and Kannada lines with a native speaker ([docs/native-review-te-kn.md](docs/native-review-te-kn.md) lists them, section 0 first).
+
+## Version 1.5.0 (9 Dec 2026): a confused caller is never a “no”, nothing hangs, and nothing is promised that the app can't do
+
+Built on 1.4.1, which it includes. A full audit of 1.4.1 ran every weak spot again; this build closes the top three groups it found. 445 tests pass (318 in 1.4.1) on Python 3.12 and 3.13, and 156 browser checks pass in headless Chrome (135 in 1.4.1, plus 21 new ones for the Hold key, the locked page and a Sarvam that never answers).
+
+### A confused caller is never a “no”
+
+- **The bug.** The yes/no rules read the “नहीं” in “समझ नहीं आया” as a no. At consent that ended the call with nothing saved. At the due-date check-in it sealed “no work” and turned the receipt red. Telugu “అర్థం కాలేదు”, Kannada “ಅರ್ಥ ಆಗಲಿಲ್ಲ” and “ಗೊತ್ತಿಲ್ಲ”, and Odia “ବୁଝିପାରିଲି ନାହିଁ” did the same. Two requests to repeat at consent ended the call too, with a false “we're sending you an SMS”. At the name and village questions, “समझ नहीं आया” could be saved as the name or the village.
+- **Now.** Confusion, in all four languages and in Hinglish, gets “Koi baat nahi, aasaan shabdon mein poochhte hain” and the question in simpler words (“Yeh call panchayat se kaam maangne ke liye hai, aur aapko iski rasid milegi … Haan ya na boliye”), or the same question again where there is no simpler one. “फिर से बोलिए” gets the question again. Neither is ever a no, a name or a village. Confused twice at consent: “Abhi kuch bhi save nahi hua”, with the union's number. Confused twice at a check-in: nothing on the receipt changes and the helper sees a callback request.
+- **Work came, wages didn't.** “काम मिला पर पैसा नहीं मिला” at a check-in was “no work” in Hindi and Hinglish (a red receipt and the allowance offer), the days question in Telugu and Kannada, and “say yes or no” in Odia. Now it is a yes for the work in all four: the days are asked, the unpaid wages are noted on the receipt as a sealed line with a callback for the helper, and the agent says what the wage rules give. “पैसा नहीं मिला” alone gets one plain question first: “Kya aapko kaam mila?”
+- **“बटा थर्टी वन”.** A job card whose last part was said in English number words lost its “/31”. It is kept now.
+
+### Nothing hangs
+
+- **Sarvam.** The server waited up to 25 seconds for Sarvam, and the browser used its own voice only after that, so one slow answer meant 25 seconds of silence on stage. Now Sarvam gets 6 seconds on the server (`SARVAM_TIMEOUT_SECONDS`), and the browser waits 2 seconds more for the network. Then the browser's own voice reads the line, and a recording Sarvam couldn't transcribe gets “Sorry, I didn't understand” and the question again at once (twice at most, then it counts as unclear). After two missed Sarvam voices in a row, the rest of the call uses the browser's voice. Checked in headless Chrome against a stand-in Sarvam that never answers, with the cap set to 1 second: the mic opened 1.2 seconds after Call, and the question came again 2.1 seconds after the answer.
+- **The LLM.** It ran on every answer to the request and follow-up questions, up to 8 seconds each, even when the rules already had the field. Now it runs only when the rules miss, and its whole answer, retries included, is capped: 8 seconds on the web, 2 on the phone (`PHONE_LLM_TIMEOUT_SECONDS`).
+- **A Hold key for the stage.** Press **H**, or the ⏸ chip on the call bar, before talking to the room: the call stops listening and time on hold never counts as silence. Before, two 8-second silences while the presenter talked ended the call. **H** again, or the mic, goes on. H typed in a text box is just a letter.
+
+### The phone line on a Twilio trial
+
+- **Twilio's 10-step limit.** Twilio's trial ends a call at its 10th step with its own message and a hang-up. A clean Hindi call takes 6 steps, but a correction and two re-asks could reach 10 and drop the caller mid-sentence with nothing saved. The app now counts the steps. At step 8 (`PHONE_MAX_STEPS`) the agent says the call has to end, saves what it has as an incomplete request with a callback for the helper (or keeps the receipt it already made), and reads the receipt number twice. Before consent nothing is saved. `PHONE_TRIAL=auto` asks Twilio's API at start-up whether the account is a trial; with no Account SID it assumes one. A paid account has no limit.
+- **The receipt number, twice.** The phone line said “note this number down”, which a caller on a basic phone usually can't do. It now says the number, then “Ek baar phir:” and the number again.
+- **Time per step.** Twilio waits 5 seconds for each step of a trial call. On the phone the LLM gets 2 seconds and Sarvam's voice 2.5 (`PHONE_SARVAM_TIMEOUT_SECONDS`; Odia speech-to-text twice that), then the rules and Twilio's own voice carry on.
+- **No Odia on a trial.** Odia answers are recorded for Sarvam, and Twilio's trial blocks recording, so the language menu leaves Odia out on a trial.
+- **`twilio_check.py --fix https://<tunnel>`** points the number's Voice URL (HTTP POST) and status callback at a new tunnel in one step. It shows what will change and asks for “yes” first. `--lang hi` (the default) adds `?lang=hi`, so callers skip the language menu and the call saves a step; `--lang menu` keeps the menu. It needs the Account SID (`--sid`, or typed when asked) and changes nothing else.
+
+### Nothing promised that the app can't do
+
+- **No SMS promises.** The prototype sends no SMS: texts only go to the outbox on the dashboard. But after a silence or an unclear consent the agent said “we're sending you an SMS”. Those lines now ask the caller to call again. The screen now says “SMS noted in the outbox … (not sent: the prototype sends no SMS)” instead of “SMS sent”.
+- **No “we will remind you”.** Nothing in the app calls a worker by itself, so the deadline line is now “28 December tak kaam milna chahiye. Na mile, to union ke saathi ko bataiye.” The dated lines (“we'll call again on 5 January”) stay, because the helper places those calls from the receipt's buttons.
+- **A check-in that can't hear the worker** ends with “Union ka saathi aapko isi number par call karega”, and the receipt now shows the helper a callback request, so someone is actually asked to make that call.
+
+### No PIN: locked to the internet
+
+- **The gap.** With `HELPER_PIN` empty (the default), every API route answered anyone who could reach the app. Through the tunnel the phone line and QR scans need, anyone with the address could read names, phone numbers and recordings, start calls and spend the Sarvam key.
+- **Now.** Without a PIN, the dashboard, call screen, files and settings answer only this computer and the local network. A request that came through a tunnel or proxy (it carries `X-Forwarded-For`, `Cf-Connecting-Ip` or the like) gets a locked page that says to set `HELPER_PIN`, and `403 helper_pin_needed` from the API. Receipt check pages and Twilio's signed webhooks work as before. With a PIN nothing changes. Start-up says which mode is on.
+
+### Upgrading from 1.4.1
+
+1. Unzip `kaam-ki-rasid-final-v5.zip` into a new folder (keep the 1.4.1 folder) and copy your `.env` into it.
+2. `docker compose up -d --build --force-recreate`, then press Ctrl+Shift+R once in Chrome.
+3. Opening it through a tunnel for anyone but Twilio? Set `HELPER_PIN`.
+4. New settings, all optional: `SARVAM_TIMEOUT_SECONDS`, `PHONE_TRIAL`, `PHONE_MAX_STEPS`, `PHONE_LLM_TIMEOUT_SECONDS`, `PHONE_SARVAM_TIMEOUT_SECONDS`.
+
+### Not tested
+
+A live Twilio call (the step limit follows Twilio's trial documentation and is tested with simulated, signed webhooks), the caps against the real Sarvam API, the Hold key with a real microphone, and the new Telugu, Kannada and Odia lines with a native speaker ([docs/native-review-te-kn.md](docs/native-review-te-kn.md) lists them).
+
+## Version 1.4.1 (8 Dec 2026): the phone line answers Twilio behind any tunnel, and says why when it can't
+
+A real Twilio trial call reached `POST /phone/voice?lang=hi` through a Cloudflare tunnel and got `403 bad signature`, so the caller heard Twilio's error message. Signature checking stays on for every webhook. Only the phone line changed; the web app is the same as 1.4.0. 318 tests pass (303 in 1.4.0).
+
+### Fixed
+
+- **The URL Twilio signed is now found behind any tunnel or proxy.** Twilio signs the exact Voice URL saved for the number. 1.4.0 rebuilt it from one guess (the Host header with X-Forwarded-Proto) plus one public address, so it refused real calls when:
+  - the public address in Settings was an older tunnel: Settings won over `PUBLIC_URL`, so a correct `PUBLIC_URL` in `.env` was never tried;
+  - no X-Forwarded-Proto reached the app (inside Docker the app itself only sees `http`);
+  - a proxy rewrote the Host header (cloudflared `--http-host-header`, nginx, Caddy, ngrok) and put the real host in X-Forwarded-Host;
+  - the Voice URL was saved with `http://` but the request arrived over https.
+
+  Now the app tries the Host and X-Forwarded-Host headers with both https and http, and the public address in Settings and in `PUBLIC_URL`, each with and without the default port, and accepts the one Twilio's signature matches. A request still needs Twilio's signature made with the auth token, so trying more addresses lets no one else in.
+- **A Voice URL saved with a slash at the end** (`/phone/voice/`) got `405` from the web app's static files. `/phone/voice/` and `/phone/status/` now answer like `/phone/voice` and `/phone/status`.
+- **Sarvam's voice on the phone came from a dead address.** With `PHONE_TTS=sarvam` (and for Odia), `<Play>` URLs were built from the public address in Settings, which can be an old tunnel Twilio can't reach. They now use the address Twilio's signature shows it called.
+- **A signature header with non-ASCII characters** crashed the check (500). It is a 403 now.
+- **A refused webhook now says why**, without secrets. One log line gives whether the signature header (and Twilio's shared-key header) came, every URL that was checked, and the form's field names. It never logs the token, phone numbers or any form value. If one of those URLs is the number's Voice URL, the token is the cause, and the next line says so. Detailed lines are capped at 30 an hour.
+- **A wrong-looking token is flagged at start-up.** Twilio Auth Tokens are 32 characters of 0-9 and a-f. An API key secret or a test placeholder now gets a warning that says what is wrong with it, never the token itself.
+- **A date-dependent test.** `test_an_odia_call_through_sarvam` failed from 8 to 29 December, because its start date fell in the sample Odisha pause. The test now picks a date outside it. The app was right.
+
+### New: check the phone line without a call
+
+`docker compose exec app python tools/twilio_check.py` checks what the app controls before you spend a trial call:
+
+1. The token the app really has (`TWILIO_AUTH_TOKEN` in the container) is shaped like an Auth Token.
+2. It is the same as the Auth Token in Twilio Console > Account Info. Twilio signs webhooks with the primary Auth Token only, so a secondary token, an API key secret, a token typed in the terminal (Compose uses it over `.env`) or a container started before `.env` changed all fail here.
+3. It reads the number's Voice URL and method from Twilio. This is read-only, free, and needs the Account SID. It flags a missing Voice URL, `GET`, a wrong path, localhost, and a TwiML Bin or Studio Flow in the way.
+4. It sends one request shaped like Twilio's: every field Twilio posts, signed with the Console's token over exactly that Voice URL, through the tunnel. It checks the TwiML that comes back (status, XML, the first line spoken, action and audio URLs), then closes the test call. No call is placed and nothing is saved.
+
+It never prints the token and hides the middle of phone numbers. It uses only the Python standard library. `tools/phone_sim.py` no longer suggests setting `TWILIO_AUTH_TOKEN` in the terminal, and takes `--lang`.
+
 ## Version 1.4.0 (7 Dec 2026): one language per call, Telugu and Kannada, a check-in that asks first, and a stage view
 
 Built on version 1.3.0 (below). The team asked for three things: a Hindi call must stay in Hindi (it could jump to Odia mid-call), Telugu and Kannada for the final in Bengaluru, and no "no work" allowance PDF when the worker says no or cancels at the due-date check-in. The stage view for the projector, built in parallel, is in the same build. 303 tests pass on Python 3.12 and 3.13 (216 in 1.3.0), and 135 browser checks pass in headless Chrome.

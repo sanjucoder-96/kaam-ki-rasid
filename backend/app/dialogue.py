@@ -68,6 +68,7 @@ SAMPLES: dict[str, dict] = {
         "which": [{"text": "दिन गलत है", "en": "days are wrong"}, {"text": "गाँव गलत है", "en": "village is wrong"},
                   {"text": "कुछ नहीं", "en": "nothing"}],
         "worked": {"text": "10 दिन", "en": "10 days"},
+        "refused": {"text": "पंचायत ने आवेदन नहीं लिया", "en": "panchayat refused it"},
     },
     "od": {
         "yes": {"text": "ହଁ", "en": "yes"}, "no": {"text": "ନା", "en": "no"},
@@ -86,6 +87,7 @@ SAMPLES: dict[str, dict] = {
         "which": [{"text": "ଦିନ ଭୁଲ୍", "en": "days are wrong"}, {"text": "ଗାଁ ଭୁଲ୍", "en": "village is wrong"},
                   {"text": "କିଛି ନାହିଁ", "en": "nothing"}],
         "worked": {"text": "10 ଦିନ", "en": "10 days"},
+        "refused": {"text": "ପଞ୍ଚାୟତ ଆବେଦନ ନେଲେ ନାହିଁ", "en": "panchayat refused it"},
     },
     "te": {
         "yes": {"text": "అవును", "en": "yes"}, "no": {"text": "లేదు", "en": "no"},
@@ -105,6 +107,7 @@ SAMPLES: dict[str, dict] = {
         "which": [{"text": "రోజులు తప్పు", "en": "days are wrong"}, {"text": "ఊరు తప్పు", "en": "village is wrong"},
                   {"text": "ఏమీ లేదు", "en": "nothing"}],
         "worked": {"text": "10 రోజులు", "en": "10 days"},
+        "refused": {"text": "పంచాయతీలో అర్జీ తీసుకోలేదు", "en": "panchayat refused it"},
     },
     "kn": {
         "yes": {"text": "ಹೌದು", "en": "yes"}, "no": {"text": "ಇಲ್ಲ", "en": "no"},
@@ -124,6 +127,7 @@ SAMPLES: dict[str, dict] = {
         "which": [{"text": "ದಿನ ತಪ್ಪು", "en": "days are wrong"}, {"text": "ಊರು ತಪ್ಪು", "en": "village is wrong"},
                   {"text": "ಏನೂ ಇಲ್ಲ", "en": "nothing"}],
         "worked": {"text": "10 ದಿನ", "en": "10 days"},
+        "refused": {"text": "ಪಂಚಾಯಿತಿ ಅರ್ಜಿ ತೆಗೆದುಕೊಳ್ಳಲಿಲ್ಲ", "en": "panchayat refused it"},
     },
 }
 
@@ -140,7 +144,7 @@ class Services:
     update_case: Callable[[str, dict, str], dict | None]          # complaint dates and steps (sealed)
     delete_phone_data: Callable[[str], int]
     add_sms: Callable[[str, str, str], dict]
-    make_application: Callable[[dict], dict]
+    make_application: Callable[..., dict]  # (rec, to_po=False): to_po = straight to the block office (v1.6.0)
     make_allowance: Callable[[dict], dict]
     make_letter: Callable[[str, dict], dict]                      # (kind, record) -> {kind: pdf path}
     llm_extract: Callable[..., dict | None] | None = None
@@ -163,7 +167,8 @@ class Call:
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
     state: str = "CONSENT"
     f: dict = field(default_factory=lambda: {"names": [], "job_card": None, "job_card_photo": None,
-                                             "village": None, "start_date": None, "days": None})
+                                             "village": None, "start_date": None, "days": None,
+                                             "card_held": None})  # v1.6.0: who holds the card the worker hasn't
     failures: dict = field(default_factory=dict)
     silence: int = 0
     pending: str | None = None
@@ -182,6 +187,15 @@ class Call:
     channel: str = "web"              # "web" (the app) or "phone" (a real phone line, see phone.py)
     phone_sid: str | None = None      # the phone line's id for this call
     offer: str | None = None          # due-date check-in: what the caller may say yes to ("both" | "allowance")
+    repeats: dict = field(default_factory=dict)  # "say that again" per question (free twice, then it counts)
+    last_fail: str | None = None      # why the last answer failed ("confused" ends more gently than noise)
+    wages_unpaid: bool = False        # check-in: "work came, the wages didn't"
+    clarified_work: bool = False      # check-in: asked once whether work came, after "the money didn't come"
+    retries: int = 0                  # our speech-to-text failed (not the caller): asked again for free, twice
+    last_step: bool = False           # phone, Twilio trial: this answer is the last the call can take (no new question)
+    returning: str | None = None      # v1.6.0: this caller's latest receipt (greeted by name, after a name check)
+    pause_declined: int = 0           # v1.6.0: "no" to moving the start date past the farm pause
+    pause_kept: dict | None = None    # v1.6.0: the pause the worker's own date falls in, recorded as asked
 
     # ------------------------------------------------------------------ public API
     def start(self) -> dict:
@@ -194,6 +208,13 @@ class Call:
             self.state = "CHECKIN_ASK"
             q = self._checkin_question()
             return self._say([q], question=q)
+        rec = self.svc.get_request(self.returning) if self.returning else None
+        name = ((rec.get("names") or [{}])[0].get("name") if rec else None) or None
+        if name:  # v1.6.0: a caller with a receipt: the name is checked first, nothing else is said before a yes
+            self.state = "RETURNING"
+            q = self._returning_question()
+            return self._say([q], question=q)
+        self.returning = None
         self.state = "CONSENT"
         q = P.render("consent", self.lang)
         return self._say([q], question=q)
@@ -204,6 +225,13 @@ class Call:
         """`shown`: what goes in the transcript instead of `text`, e.g. "⌨ 1" for a key press read as "haan"."""
         if self.ended:
             return self._response([], listen=False)
+        if event == "retry":
+            # v1.5.0: Sarvam's speech-to-text failed or was too slow: that is our fault, not the caller's, so the
+            # question comes again without counting against them (twice a call; after that it counts as unclear).
+            self.retries += 1
+            if self.retries <= 2:
+                return self.recover()
+            event = "unclear"
         if event == "no_speech":
             return self._on_silence()
         self.silence = 0
@@ -245,12 +273,30 @@ class Call:
             return self._say(pre + [P.render("sensitive", self.lang), self._requestion()], question=self.last_q)
 
         self._log("caller", said)
+        # "फिर से बोलिए" is a request to hear the question again, and "समझ नहीं आया" / "पता नहीं" is confusion:
+        # neither is ever a "no". The question comes again (in simpler words after confusion); a second confusion
+        # hands the caller to a helper instead of ending as if they had refused.
+        if ex.repeat and not ex.found() and self.state != "ENDED":
+            return self._repeat_question(pre)
+        if ex.confused and ex.yes_no is None and not ex.found() and (self.state in self.YESNO_STATES
+                                                                    or ex.confused_only):
+            # (at a name, village, date or number question too: "समझ नहीं आया" is never taken as the answer)
+            return self._fail(self._fail_key(), "confused", pre)
         handler = getattr(self, f"_s_{self.state.lower()}", None)
         if handler is None:
             return self._response(pre, listen=False)
         return handler(text, ex, pre)
 
     PHOTO_STATES = ("REQUEST", "ASK", "READBACK", "WHICH_WRONG", "FIELD_CONFIRM", "ANYTHING_ELSE", "JOBCARD_PHOTO")
+    # Questions answered with a yes or a no: here "I didn't understand" must never be read as a no.
+    YESNO_STATES = ("CONSENT", "READBACK", "FIELD_CONFIRM", "ANYTHING_ELSE", "PAUSE_OFFER", "SHARE", "CALLBACK",
+                    "JOBCARD_PHOTO", "CHECKIN_ASK", "GRIEVANCE_OFFER", "REFUSAL_OFFER", "DELETE_CONFIRM", "RETURNING",
+                    "RETURNING_NEW")
+    # The plainer way to ask a question again after "I didn't understand".
+    SIMPLE = {"consent": "consent_simple", "checkin_intro": "checkin_simple", "checkin_clarify_work": "checkin_simple",
+              "drafts_offer": "drafts_offer_simple", "allowance_offer": "allowance_offer_simple",
+              "checkin_intro_wages": "wages_simple", "checkin_intro_grievance": "grievance_simple",
+              "refusal_offer": "refusal_offer_simple", "returning_new": "returning_new_simple"}
 
     def accepts_photo(self) -> bool:
         """A job-card photo only makes sense while the details are being collected: never before
@@ -275,6 +321,47 @@ class Call:
             return self._response([], listen=False)
         q = self.last_q or self._requestion()
         return self._say([P.render("not_understood", self.lang), q], question=q)
+
+    def out_of_steps(self) -> dict:
+        """End the call now, the way its last allowed phone step does (see _out_of_steps)."""
+        if self.ended:
+            return self._response([], listen=False)
+        return self._out_of_steps([])
+
+    def _out_of_steps(self, pre: list, extra: dict | None = None) -> dict:
+        """v1.5.0, the phone line on a Twilio trial: Twilio cuts a trial call off at its 10th step with its own
+        English message, and the answer in progress is lost. So on the last step the app allows (last_step), the
+        call says what this answer decided and then ends, in words, instead of asking another question. Nothing is
+        lost: a request in progress is saved as an incomplete receipt and the union calls back to finish it; a
+        receipt's number is read out twice; a check-in keeps the answers already given. Nothing is deleted or
+        shared without the caller's yes."""
+        keep = {k: v for k, v in (extra or {}).items() if k in ("receipt", "checkpoint_audio")}
+        said_number = any(m and m.get("key") == "proof_phone" for m in pre)
+        if self.kind == "checkin":
+            if self.request_id and self.svc.get_request(self.request_id):
+                self.svc.update_request(self.request_id, {"callback_requested": True})
+            return self._end(pre + [P.render("steps_end_checkin", self.lang)], **keep)
+        rec = self.svc.get_request(self.request_id) if self.request_id else None
+        if not self.consent or (self.state == "DELETE_CONFIRM" and not rec):
+            self.transcript = []  # nothing agreed (or the caller was asking to delete): nothing new is kept
+            return self._end(pre + [P.render("steps_end_nothing", self.lang)], deleted=True)
+        if rec:
+            if said_number:  # "recorded, receipt number ... once more ..." was just said: no third and fourth time
+                return self._end(pre + [P.render("goodbye", self.lang)], **keep)
+            if rec.get("status") == "incomplete" and rec.get("incomplete_reason") != "card_held":
+                # "shall the union call you back?" got no answer
+                self.svc.update_request(self.request_id, {"callback_requested": True})
+                key = "steps_end_saved"
+            else:
+                key = "steps_end_receipt"
+            return self._end(pre + [P.render(key, self.lang, rid=P.receipt_slot(self.request_id))], **keep)
+        rec = self._record("incomplete", self._fail_key())
+        rec = self.svc.save_request(rec) or rec
+        self.request_id = rec["id"]
+        self.svc.update_request(rec["id"], {"callback_requested": True})
+        rec["callback_requested"] = True
+        return self._end(pre + [P.render("steps_end_saved", self.lang, rid=P.receipt_slot(rec["id"]))], receipt=rec,
+                         checkpoint_audio=True)
 
     def photo_uploaded(self, path: str) -> dict:
         if not self.accepts_photo():
@@ -350,7 +437,7 @@ class Call:
         out = []
         if not self.f["names"]:
             out.append("names")
-        if not (self.f["job_card"] or self.f["job_card_photo"]):
+        if not (self.f["job_card"] or self.f["job_card_photo"] or self.f["card_held"]):
             out.append("job_card")
         if not self.f["village"]:
             out.append("village")
@@ -368,7 +455,11 @@ class Call:
         """Re-render the current question in the current language."""
         s = self.state
         if s == "CONSENT":
-            return P.render("consent", self.lang)
+            return P.render("consent_again" if self.returning else "consent", self.lang)
+        if s == "RETURNING":
+            return self._returning_question()
+        if s == "RETURNING_NEW":
+            return P.render("returning_new", self.lang)
         if s == "REQUEST":
             return P.render("request", self.lang)
         if s == "ASK" and self.pending:
@@ -393,6 +484,8 @@ class Call:
             return self._checkin_question()
         if s == "GRIEVANCE_OFFER":
             return self._offer_question()
+        if s == "REFUSAL_OFFER":
+            return P.render("refusal_offer", self.lang)
         if s == "CHECKIN_DAYS":
             return P.render("checkin_ask_days", self.lang)
         if s == "DELETE_CONFIRM":
@@ -400,12 +493,28 @@ class Call:
         return self.last_q or P.render("say_yes_no", self.lang)
 
     # ------------------------------------------------------------------ extraction
+    @staticmethod
+    def _rules_got(ex: Extraction, target: str | None) -> bool:
+        """Did the rules already understand this answer? (The field that was asked for; or, for the first answer
+        or a correction, anything at all.)"""
+        if ex.card_held:  # "कार्ड मुखिया जी के पास है" is understood: no need to wait for an LLM
+            return True
+        if target is None:
+            return bool(ex.found())
+        if target == "job_card":
+            return bool(ex.job_card and rules.valid_job_card(ex.job_card))
+        return bool(getattr(ex, target, None))
+
     def _extract_fields(self, text: str, ex: Extraction, target: str | None) -> Extraction:
-        """Rules first; if an LLM is configured, its values win and rules fill the gaps."""
-        if not self.svc.llm_extract:
+        """Rules first. v1.5.0: an LLM (if configured) is asked only when the rules missed, so a turn the rules
+        understand never waits for it; it has a hard time limit (LLM_TIMEOUT_SECONDS; on the phone
+        PHONE_LLM_TIMEOUT_SECONDS, as Twilio waits 5 s for each step of a trial call). When it answers in time its
+        values win and the rules fill the gaps; plain code in rules.py still validates everything."""
+        if not self.svc.llm_extract or self._rules_got(ex, target):
             return ex
         try:
-            data = self.svc.llm_extract(text=text, target=target, today=self.today, lang=self.lang)
+            data = self.svc.llm_extract(text=text, target=target, today=self.today, lang=self.lang,
+                                        channel=self.channel)
         except Exception:  # noqa: BLE001 - LLM problems must never break the call
             data = None
         if not data:
@@ -444,6 +553,7 @@ class Call:
         if ex.job_card:
             if rules.valid_job_card(ex.job_card):
                 self.f["job_card"] = ex.job_card
+                self.f["card_held"] = None  # the number after all: an ordinary receipt
                 applied.append("job_card")
             else:
                 errors.append(("job_card", "jobcard_invalid"))
@@ -469,6 +579,59 @@ class Call:
         return applied, errors
 
     # ------------------------------------------------------------------ states
+    # ------------------------------------------------------------------ v1.6.0: a caller who already has a receipt
+    def _returning_question(self) -> dict:
+        rec = self.svc.get_request(self.returning or "") or {}
+        name = ((rec.get("names") or [{}])[0].get("name")) or ""
+        return P.render("returning_name", self.lang, name=P.names_slot([{"name": name, "rel": None}]))
+
+    def _returning_status(self, rec: dict) -> dict:
+        """The receipt's status, and nothing else: no job card, no village, no family names."""
+        rid = P.receipt_slot(rec["id"])
+        status = rec.get("status")
+        if not rules.has_clock(rec):  # incomplete (a card that was held counts once its number is added)
+            return P.render("returning_incomplete", self.lang, rid=rid)
+        if status == "work_given":
+            return P.render("returning_work", self.lang, rid=rid)
+        filed = rules._d(((rec.get("case") or {}).get("grievance") or {}).get("filed_on"))
+        if filed:
+            return P.render("returning_complaint", self.lang, rid=rid, date=P.date_slot(filed))
+        due = rules.effective_due(rec)
+        if not due:
+            return P.render("returning_incomplete", self.lang, rid=rid)
+        key = "returning_late" if (status == "overdue" or self.today > due) else "returning_waiting"
+        return P.render(key, self.lang, rid=rid, due=P.date_slot(due))
+
+    def _s_returning(self, text, ex: Extraction, pre):
+        if ex.yes_no == "yes":
+            rec = self.svc.get_request(self.returning or "")
+            if not rec:  # deleted meanwhile: a fresh request
+                return self._not_returning(pre)
+            self.state = "RETURNING_NEW"
+            q = P.render("returning_new", self.lang)
+            return self._say(pre + [self._returning_status(rec), q], question=q)
+        if ex.yes_no == "no":
+            return self._not_returning(pre)
+        return self._fail("returning", "yesno", pre)
+
+    def _not_returning(self, pre: list):
+        """Someone else on this phone: nothing about the receipt is said; a request of their own, if they consent."""
+        self.state = "CONSENT"
+        q = P.render("consent_again", self.lang)
+        return self._say(pre + [q], question=q)
+
+    def _s_returning_new(self, text, ex: Extraction, pre):
+        if ex.yes_no == "yes":  # the question said the call is recorded: this yes is the consent
+            return self._s_consent(text, ex, pre)
+        if ex.yes_no == "no":
+            return self._returning_bye(pre)
+        return self._fail("returning_new", "yesno", pre)
+
+    def _returning_bye(self, pre: list):
+        self.transcript = []  # no consent to record this call: nothing is kept
+        return self._end(pre + [P.render("returning_bye", self.lang, rid=P.receipt_slot(self.returning or ""))],
+                         deleted=True)
+
     def _s_consent(self, text, ex: Extraction, pre):
         if ex.yes_no == "yes":
             self.consent = True
@@ -484,10 +647,14 @@ class Call:
     def _s_request(self, text, ex: Extraction, pre):
         ex = self._extract_fields(text, ex, None)
         applied, errors = self._apply(ex)
+        held = self._card_held_now(ex)
+        if held:
+            pre = pre + [P.render("card_held_noted", self.lang)]
+            errors = [e for e in errors if e[0] != "job_card"]
         if errors:
             fld, err = errors[0]
             return self._fail(fld, err, pre, ask_alone=True)
-        if not applied:
+        if not applied and not held:
             if ex.off_topic:
                 m = P.render("off_topic", self.lang, union_phone=P.phone_slot(self._union_phone()))
                 return self._ask("names", pre + [m])
@@ -497,6 +664,13 @@ class Call:
     def _s_ask(self, text, ex: Extraction, pre):
         fld = self.pending
         ex = self._extract_fields(text, ex, fld)
+        if self._card_held_now(ex):  # v1.6.0: "कार्ड मुखिया जी के पास है": go on without the number
+            pre = pre + [P.render("card_held_noted", self.lang)]
+            if fld == "job_card":
+                self._apply(ex)  # anything else said with it is kept
+                return self._confirm_fields(["job_card"], pre) if self.correction else self._after_collect(pre)
+            if not ex.found() and not self.correction:
+                return self._after_collect(pre)
         applied, errors = self._apply(ex, target=fld)
         if fld in applied:
             if self.correction:
@@ -593,8 +767,19 @@ class Call:
                          days=P.days_slot(self.f["days"]))
             return self._proof(pre + [m])
         if ex.yes_no == "no":
+            self.pause_declined += 1
+            if self.pause_declined >= 2:
+                return self._keep_paused_date(pre)
             return self._ask("start_date", pre + [P.render("farm_pause_no", self.lang)], correction=True)
         return self._fail("pause_offer", "yesno", pre)
+
+    def _keep_paused_date(self, pre: list):
+        """v1.6.0: the worker wants their own date although it falls in the farm pause. They still leave with a dated
+        receipt: the date they asked for is recorded, and the due date counts from the day after the pause, since
+        no work opens during it (said to the caller, printed on the receipt)."""
+        self.pause_kept = dict(self.pause or {})
+        self.pause_cleared = True
+        return self._proof(pre + [P.render("farm_pause_kept", self.lang)])
 
     def _s_share(self, text, ex: Extraction, pre):
         if ex.yes_no == "yes":
@@ -612,6 +797,8 @@ class Call:
         return self._fail("callback", "yesno", pre)
 
     def _s_jobcard_photo(self, text, ex: Extraction, pre):
+        if self._card_held_now(ex):
+            return self._after_collect(pre + [P.render("card_held_noted", self.lang)])
         if ex.job_card and rules.valid_job_card(ex.job_card):
             self.f["job_card"] = ex.job_card
             return self._after_collect(pre)
@@ -627,6 +814,15 @@ class Call:
             return self._grievance_answer(ex, pre)
         if self.which == "wages":
             return self._wages_answer(ex, pre)
+        if ex.refused and not ex.work_no_pay:
+            return self._refused(pre)
+        if ex.work_no_pay:
+            self.wages_unpaid = True  # "काम मिला पर पैसा नहीं मिला": a yes for the work, the wages go to the helper
+        elif ex.pay_no and not ex.work_said and not self.clarified_work:
+            # "पैसा नहीं मिला" answers a question we didn't ask: was there work? Ask that once, plainly.
+            self.clarified_work = self.wages_unpaid = True
+            q = P.render("checkin_clarify_work", self.lang)
+            return self._say(pre + [q], question=q)
         if ex.yes_no == "yes" or (ex.days and ex.yes_no != "no"):
             if ex.days and not rules.check_days(ex.days):
                 return self._log_work(ex.days, pre)
@@ -634,13 +830,23 @@ class Call:
             q = P.render("checkin_ask_days", self.lang)
             return self._say(pre + [q], question=q)
         if ex.yes_no == "no":
+            self.wages_unpaid = False  # no work, so no wages to chase: the allowance path takes over
             return self._no_work(pre)
         return self._fail("checkin_ask", "yesno", pre)
 
     def _s_checkin_days(self, text, ex: Extraction, pre):
+        if ex.pay_no or ex.work_no_pay:
+            self.wages_unpaid = True  # "दस दिन, पर पैसा नहीं मिला"
         if ex.days and not rules.check_days(ex.days):
             return self._log_work(ex.days, pre)
         return self._fail("checkin_days", "not_understood", pre)
+
+    def _s_refusal_offer(self, text, ex: Extraction, pre):
+        if ex.yes_no == "yes":
+            return self._refusal_drafts(pre)
+        if ex.yes_no == "no":
+            return self._decline_drafts(pre)
+        return self._fail("refusal_offer", "yesno", pre)
 
     def _s_grievance_offer(self, text, ex: Extraction, pre):
         if ex.yes_no == "yes":
@@ -650,6 +856,17 @@ class Call:
         return self._fail("grievance_offer", "yesno", pre)
 
     # ------------------------------------------------------------------ flow pieces
+    def _card_held_now(self, ex: Extraction) -> bool:
+        """v1.6.0 item 7: the job card is with the mukhiya (panchayat, mate ...). The call goes on without its number;
+        the receipt is dated today and a helper adds the number later. A valid number said with it wins."""
+        if not ex.card_held or self.f["job_card"] or (ex.job_card and rules.valid_job_card(ex.job_card)):
+            return False
+        self.f["card_held"] = ex.card_held
+        return True
+
+    def _held(self) -> str | None:
+        return None if self.f["job_card"] else self.f["card_held"]
+
     def _ask(self, fld: str, pre: list, correction: bool | None = None):
         if correction is not None:
             self.correction = correction
@@ -672,7 +889,7 @@ class Call:
         return P.render("readback", self.lang, names=P.names_slot(self.f["names"]),
                         village=P.village_slot(self.f["village"]), date=P.date_slot(d), weekday=P.weekday_slot(d),
                         days=P.days_slot(self.f["days"]),
-                        jobcard=P.job_card_slot(self.f["job_card"], bool(self.f["job_card_photo"])))
+                        jobcard=P.job_card_slot(self.f["job_card"], bool(self.f["job_card_photo"]), self._held()))
 
     def _mentioned(self, ex: Extraction, text: str) -> list[str]:
         fields = [f_ for f_ in FIELDS if f_ in ex.mentions]
@@ -721,6 +938,9 @@ class Call:
         state_name = self._state_name()
         if not self.pause_cleared:
             w = rules.pause_window(state_name, self.f["start_date"], self._settings())
+            if w and self.pause_declined:  # declined once already and asked again for a date in a pause
+                self.pause = w
+                return self._keep_paused_date(pre)
             if w:
                 self.pause = w
                 self.state = "PAUSE_OFFER"
@@ -754,7 +974,9 @@ class Call:
             "state": state_name,
             "start_date": start.isoformat() if start else None,
             "days": self.f["days"],
-            "due_date": rules.due_date(now.date(), start).isoformat() if start else None,
+            # v1.6.0: no due date while the card is held; it is fixed (counted from today) when the number is added
+            "due_date": rules.due_date(now.date(), self._work_from(start)).isoformat() if start and not self._held()
+            else None,
             "shared_with_union": False,
             "callback_requested": False,
             "transcript": list(self.transcript),
@@ -763,10 +985,22 @@ class Call:
             "call_id": self.id,
             "channel": self.channel,
         }
+        if self._held():  # v1.6.0: who has the job card (head, panchayat, staff or other), for the letter
+            rec["card_holder"] = self._held()
+        if self.pause_kept:  # v1.6.0: the asked date is inside this farm pause; the due date counts from after it
+            rec["farm_pause"] = {"start": self.pause_kept["start"].isoformat(), "end": self.pause_kept["end"].isoformat(),
+                                 "label": self.pause_kept.get("label", "")}
         return rec
 
+    def _work_from(self, start: date | None) -> date | None:
+        """The first day work can open: the asked date, or the day after a farm pause the worker kept it in."""
+        if start and self.pause_kept and self.pause_kept.get("end") and start <= self.pause_kept["end"]:
+            return self.pause_kept["end"] + timedelta(days=1)
+        return start
+
     def _proof(self, pre: list):
-        rec = self._record("waiting")
+        # v1.6.0: with the card held, a dated receipt all the same, "incomplete" only until the number is added
+        rec = self._record("incomplete", "card_held") if self._held() else self._record("waiting")
         rec = self.svc.save_request(rec) or rec  # now with its fingerprint, which the PDF prints as a QR code
         self.request_id = rec["id"]
         try:
@@ -792,6 +1026,9 @@ class Call:
         msgs = [P.render("share_yes" if share else "share_no", self.lang)]
         if due:
             msgs.append(P.render("deadline", self.lang, due=P.date_slot(due)))
+        if rec.get("incomplete_reason") == "card_held":
+            msgs.append(P.render("card_held_next", self.lang))
+        msgs += self._pickup()
         msgs.append(P.render("goodbye", self.lang))
         return self._end(pre + msgs, shared=share)
 
@@ -814,18 +1051,29 @@ class Call:
         return c
 
     def _log_work(self, n: int | None, pre: list):
-        if not self.svc.add_checkin(self.request_id, self._checkin("yes", days=n),
+        more = {"wages_unpaid": True} if self.wages_unpaid else {}
+        if not self.svc.add_checkin(self.request_id, self._checkin("yes", days=n, **more),
                                     {"status": "work_given", "days_worked": n}):
             return self._request_gone(pre)
         m = P.render("checkin_logged", self.lang, n=P.days_slot(n)) if n else P.render("checkin_logged_unknown",
                                                                                          self.lang)
-        return self._end(pre + [m, P.render("goodbye", self.lang)])
+        return self._end(pre + [m] + self._wages_note() + [P.render("goodbye", self.lang)])
+
+    def _wages_note(self) -> list:
+        """The work came but the wages didn't: note it for the helper (a sealed line in the record book) and say
+        what the law gives. The wage-delay claim needs the muster roll's closing date, which the helper adds."""
+        if not self.wages_unpaid:
+            return []
+        self.svc.update_case(self.request_id, {"wages": {"reported_unpaid_on": self.today.isoformat()}},
+                             "wages_reported")
+        self.svc.update_request(self.request_id, {"callback_requested": True})
+        return [P.render("wages_noted", self.lang)]
 
     def _no_work(self, pre: list):
         rec = self.svc.get_request(self.request_id)
-        if not rec or not rec.get("due_date"):
+        if not rec or not rules.effective_due(rec):  # (a card added later: the due date is on its sealed line)
             return self._request_gone(pre)
-        due = date.fromisoformat(rec["due_date"])
+        due = rules.effective_due(rec)  # v1.6.0: from the office's stamp date once a helper enters it
         if self.which in ("before", "due") and self.today >= due:
             self.which = "due"  # on or after the due date, this is the due-date call whatever it was started as
             rec = self.svc.add_checkin(self.request_id, self._checkin("no"), {"status": "overdue"})
@@ -836,11 +1084,68 @@ class Call:
             self.offer = "allowance" if (rec.get("case") or {}).get("grievance") else "both"
             self.state = "GRIEVANCE_OFFER"
             q = self._offer_question()
-            return self._say(pre + [P.render("checkin_no_due", self.lang), q], question=q)
+            est = rules.allowance_estimate(rec, self._settings())
+            if est:  # v1.6.0: the floor in rupees (Sec. 11(2)), the working printed on the application
+                lead = P.render("checkin_no_due_amount", self.lang, days=P.days_slot(est["days"]),
+                                amount=P.slot(str(int(est["amount"]))))
+            else:
+                lead = P.render("checkin_no_due", self.lang)
+            msgs = [lead]
+            if self.offer == "both":  # v1.6.0: what the complaint will say, before the caller agrees to it
+                created = rules._d(rec.get("created_at")) or self.today
+                msgs.append(P.render("complaint_summary", self.lang, asked=P.date_slot(created), due=P.date_slot(due)))
+            return self._say(pre + msgs + [q], question=q)
         if not self.svc.add_checkin(self.request_id, self._checkin("no"), None):
             return self._request_gone(pre)
         m = P.render("checkin_no_early", self.lang, due=P.date_slot(due))
         return self._end(pre + [m, P.render("goodbye", self.lang)])
+
+    def _refused(self, pre: list):
+        """v1.6.0: "the panchayat didn't take the application / gave no dated receipt". The refusal is a sealed line
+        in the record book; nothing is drafted unless the caller says yes to the application for the block office
+        (Sch. II para 2(3)) and the complaint about the refusal."""
+        rec = self.svc.update_case(self.request_id, {"refused": {"on": self.today.isoformat(), "via": "voice"}},
+                                   "refused")
+        if not rec:
+            return self._request_gone(pre)
+        self.state = "REFUSAL_OFFER"
+        q = P.render("refusal_offer", self.lang)
+        return self._say(pre + [P.render("refusal_heard", self.lang), q], question=q)
+
+    def _refusal_drafts(self, pre: list):
+        rec = self.svc.get_request(self.request_id)
+        if not rec:
+            return self._request_gone(pre)
+        try:
+            files = self.svc.make_application(rec, to_po=True) or {}
+        except Exception:  # noqa: BLE001 - the refusal is already saved; a PDF problem must not stop the call
+            log.exception("Could not make the block office application for %s", self.request_id)
+            files = {}
+        if files:
+            self.svc.update_request(self.request_id, files)
+        rec = self.svc.update_case(self.request_id, {"refusal": {"drafted_on": self.today.isoformat(),
+                                                                 "via": "union"}}, "refusal_drafted") or rec
+        letter = self._letter("refusal", rec)
+        self.svc.update_request(self.request_id, {"shared_with_union": True,
+                                                  "shared_at": self.svc.now().isoformat(timespec="seconds")})
+        return self._end(pre + [P.render("refusal_drafted", self.lang)] + self._pickup() + self._grievance_day() +
+                         [P.render("goodbye", self.lang)], letter=letter, po_application=files)
+
+    def _pickup(self) -> list:
+        """v1.6.0: who has the printed papers and where, if the helper filled it in under Settings."""
+        h = self._settings().get("helper") or {}
+        name, place, hours = (h.get("name") or "").strip(), (h.get("place") or "").strip(), (h.get("hours") or "").strip()
+        if not (name and place):
+            return []
+        where = f"{place}, {hours}" if hours else place
+        return [P.render("pickup", self.lang, name=P.slot(name), where=P.slot(where))]
+
+    def _grievance_day(self) -> list:
+        """v1.6.0: Sch. I para 28(a): the weekly grievance day, if the helper set one."""
+        d = self._settings().get("grievance_day")
+        if isinstance(d, bool) or not isinstance(d, int) or not 0 <= d <= 6:
+            return []
+        return [P.render("grievance_day", self.lang, day=P.weekday_slot(date(2026, 12, 14) + timedelta(days=d)))]
 
     # ------------------------------------------------------------------ the Act's other clocks
     def _checkin_question(self) -> dict:
@@ -891,7 +1196,8 @@ class Call:
             self.svc.update_request(self.request_id, files)
         msgs = [P.render("allowance_drafted", self.lang)] if files else []
         if self.offer == "allowance":
-            return self._end(pre + msgs + [self._help_line(), P.render("goodbye", self.lang)], allowance=files)
+            return self._end(pre + msgs + [self._help_line()] + self._pickup() + [P.render("goodbye", self.lang)],
+                             allowance=files)
         return self._file_grievance(pre + msgs, allowance=files)
 
     def _file_grievance(self, pre: list, allowance: dict | None = None):
@@ -907,8 +1213,8 @@ class Call:
                                                   "shared_at": self.svc.now().isoformat(timespec="seconds")})
         enquiry = rules.checkin_date(rec, "enquiry", self._settings())
         extra = {"allowance": allowance} if allowance else {}
-        return self._end(pre + [P.render("grievance_drafted", self.lang, date=P.date_slot(enquiry)),
-                                P.render("goodbye", self.lang)], letter=files, **extra)
+        return self._end(pre + [P.render("grievance_drafted", self.lang, date=P.date_slot(enquiry))] + self._pickup() +
+                         self._grievance_day() + [P.render("goodbye", self.lang)], letter=files, **extra)
 
     def _early(self, rec: dict, which: str) -> date | None:
         """If the law's deadline for this step hasn't passed yet, the day it does."""
@@ -929,7 +1235,8 @@ class Call:
             if not self.svc.add_checkin(self.request_id, self._checkin("yes"), None):
                 return self._request_gone(pre)
             self.svc.update_case(self.request_id, {"resolved_on": self.today.isoformat()}, "resolved")
-            return self._end(pre + [P.render("case_resolved", self.lang), bye])
+            self.wages_unpaid = self.wages_unpaid or ex.work_no_pay
+            return self._end(pre + [P.render("case_resolved", self.lang)] + self._wages_note() + [bye])
         early = self._early(rec, self.which)
         if early:  # called before the deadline: the law still gives time, nothing is drafted
             self.svc.add_checkin(self.request_id, self._checkin("no", early=True), None)
@@ -946,6 +1253,8 @@ class Call:
         return self._end(pre + [P.render("resolve_no", self.lang), bye], letter=files)
 
     def _wages_answer(self, ex: Extraction, pre: list):
+        if ex.work_no_pay or ex.pay_no:
+            ex.yes_no = "no"  # asked about the wages: "काम मिला पर पैसा नहीं" is a no
         if ex.yes_no not in ("yes", "no"):
             return self._fail("checkin_ask", "yesno", pre)
         rec = self.svc.get_request(self.request_id)
@@ -1019,10 +1328,10 @@ class Call:
             return self._finish_share(False, [])
         if self.state == "CALLBACK":
             return self._end([P.render("callback_no", self.lang), P.render("goodbye", self.lang)])
-        if self.state == "GRIEVANCE_OFFER":
+        if self.state in ("GRIEVANCE_OFFER", "REFUSAL_OFFER"):
             return self._decline_drafts([])
         if self.kind == "checkin":
-            return self._end([P.render("checkin_unclear_end", self.lang)])
+            return self._checkin_unclear_end([])
         self.transcript = []
         if self.channel == "phone":  # a real call: no SMS goes out, so none is promised
             return self._end([P.render("silence_end_phone", self.lang)], deleted=not self.request_id)
@@ -1034,8 +1343,13 @@ class Call:
     def _fail(self, key: str, reason: str, pre: list | None = None, ask_alone: bool = False):
         pre = list(pre or [])
         self.failures[key] = self.failures.get(key, 0) + 1
+        self.last_fail = reason
         if self.failures[key] >= 2:
             return self._escalate(key, pre)
+        if reason == "confused":
+            q, simpler = self._simple_question()
+            lead = P.render("confused_lead" if simpler else "repeat_lead", self.lang)
+            return self._say(pre + [lead, q], question=q, focus=self.pending if self.state == "ASK" else None)
         if reason == "unclear":
             why = P.render("unclear", self.lang)
         elif reason in ("days_range", "date_past", "date_far", "jobcard_invalid"):
@@ -1063,6 +1377,15 @@ class Call:
     def _escalate(self, key: str, pre: list):
         if key == "delete_confirm":
             return self._cancel_delete(pre)  # two unclear answers: keep the data
+        if key == "consent" and self.last_fail == "confused":
+            self.transcript = []  # nothing was agreed, so nothing is kept
+            return self._end(pre + [P.render("consent_confused_end", self.lang,
+                                             union_phone=P.phone_slot(self._union_phone()))], deleted=True)
+        if key == "checkin_ask" and self.last_fail == "confused":
+            # The answer stays as it was (nothing sealed); the helper sees "callback requested" and calls.
+            if self.request_id and self.svc.get_request(self.request_id):
+                self.svc.update_request(self.request_id, {"callback_requested": True})
+            return self._end(pre + [P.render("checkin_confused_end", self.lang)])
         if key == "consent":
             self.transcript = []
             if self.channel == "phone":
@@ -1081,12 +1404,39 @@ class Call:
         if key == "callback":
             return self._end(pre + [P.render("callback_no", self.lang), P.render("goodbye", self.lang)])
         if key == "checkin_ask":
-            return self._end(pre + [P.render("checkin_unclear_end", self.lang)])
-        if key == "grievance_offer":  # unclear twice: nothing is prepared or sent
+            return self._checkin_unclear_end(pre)
+        if key in ("grievance_offer", "refusal_offer"):  # unclear twice: nothing is prepared or sent
             return self._decline_drafts(pre)
+        if key == "returning":
+            return self._not_returning(pre)
+        if key == "returning_new":
+            return self._returning_bye(pre)
         if key == "checkin_days":
             return self._log_work(None, pre)
         return self._incomplete(pre, key)
+
+    def _checkin_unclear_end(self, pre: list):
+        """v1.5.0: "a union volunteer will call you" is true because the receipt now shows "call back" to the
+        helper (the app places no calls by itself). The answer stays as it was: nothing is sealed."""
+        if self.request_id and self.svc.get_request(self.request_id):
+            self.svc.update_request(self.request_id, {"callback_requested": True})
+        return self._end(pre + [P.render("checkin_unclear_end", self.lang)])
+
+    def _repeat_question(self, pre: list):
+        """"फिर से बोलिए": the question again, free of charge twice; after that it counts as confusion."""
+        key = self._fail_key()
+        self.repeats[key] = self.repeats.get(key, 0) + 1
+        if self.repeats[key] > 2:
+            return self._fail(key, "confused", pre)
+        q = self.last_q or self._requestion()
+        return self._say(pre + [P.render("repeat_lead", self.lang), q], question=q, repeated=True,
+                         focus=self.pending if self.state == "ASK" else None)
+
+    def _simple_question(self) -> tuple[dict, bool]:
+        """The question in plainer words if there is a plainer version, else the same question."""
+        q = self.last_q or self._requestion()
+        simple = self.SIMPLE.get(q.get("key"))
+        return (P.render(simple, self.lang), True) if simple else (q, False)
 
     def _end(self, msgs: list, **extra):
         self.ended, self.state = True, "ENDED"
@@ -1112,6 +1462,11 @@ class Call:
 
     # ------------------------------------------------------------------ responses
     def _say(self, msgs: list, question: dict | None = None, **extra) -> dict:
+        if self.last_step and not self.ended and extra.get("listen", True):
+            # the phone line's last step on a Twilio trial: say what this answer decided, then end (no question).
+            # A lead into the question ("Sure, here it is again", "Please say yes or no") goes with the question.
+            drop = {"repeat_lead", "confused_lead", "say_yes_no", "unclear", "not_understood"}
+            return self._out_of_steps([m for m in msgs if m is not question and m.get("key") not in drop], extra)
         if question is not None:
             self.last_q = question
         return self._response(msgs, **extra)
@@ -1127,6 +1482,7 @@ class Call:
             "job_card": f["job_card"],
             "job_card_groups": P.job_card_groups(f["job_card"]) if f["job_card"] else [],
             "job_card_photo": bool(f["job_card_photo"]),
+            "card_held": self._held(),  # v1.6.0: the card is with the panchayat (or someone else)
             "village": f["village"],
             "village_roman": (f["village"] if is_latin(f["village"]) else to_roman(f["village"])) if f["village"]
             else None,
@@ -1172,8 +1528,10 @@ class Call:
         sm = SAMPLES[lang]
         yes, no = sm["yes"], sm["no"]
         s = self.state
+        if s == "CHECKIN_ASK" and self.which in ("before", "due"):
+            return [yes, no, sm["refused"]]
         if s in ("CONSENT", "FIELD_CONFIRM", "SHARE", "CALLBACK", "JOBCARD_PHOTO", "CHECKIN_ASK", "DELETE_CONFIRM",
-                 "PAUSE_OFFER", "GRIEVANCE_OFFER"):
+                 "PAUSE_OFFER", "GRIEVANCE_OFFER", "REFUSAL_OFFER", "RETURNING", "RETURNING_NEW"):
             return [yes, no]
         if s == "REQUEST":
             return [dict(c, text=c["text"].format(**_date_words(d, lang))) for c in sm["request"]]

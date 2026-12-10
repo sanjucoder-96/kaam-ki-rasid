@@ -46,7 +46,7 @@ log = logging.getLogger("kkr.phone")
 
 API = "https://api.twilio.com/2010-04-01"
 YES_NO = {"CONSENT", "READBACK", "FIELD_CONFIRM", "ANYTHING_ELSE", "PAUSE_OFFER", "SHARE", "CALLBACK", "CHECKIN_ASK",
-          "GRIEVANCE_OFFER", "DELETE_CONFIRM"}
+          "GRIEVANCE_OFFER", "DELETE_CONFIRM", "REFUSAL_OFFER", "RETURNING", "RETURNING_NEW"}
 STATE_CODE = {"Bihar": "BH", "Jharkhand": "JH", "Odisha": "OR", "Andhra Pradesh": "AP", "Telangana": "TS",
               "Karnataka": "KN"}
 
@@ -85,11 +85,61 @@ def odia_ok() -> bool:
     return speech.enabled() and can_dial()
 
 
+# ---------------------------------------------------------------- free trial or paid account (v1.5.0)
+# Twilio's trial accounts (twilio.com/docs/usage/trials/try-out-voice): each step must be answered within 5 s, a
+# call is cut off when its action/redirect chain reaches 10 steps, and <Record> is blocked.
+_account: dict = {"type": None, "checked": 0.0}
+_account_lock = threading.Lock()
+
+
+def account_type(refresh: bool = False) -> str | None:
+    """"Trial" or "Full", from Twilio's API (GET /Accounts/<sid>.json), asked at most every 6 hours. None while
+    unknown. Never asked on a call's own time: start-up asks in the background (check_account_soon)."""
+    with _account_lock:
+        fresh = _account["type"] and time.time() - _account["checked"] < 6 * 3600
+        if fresh and not refresh:
+            return _account["type"]
+    if not can_dial():
+        return None
+    try:
+        r = httpx.get(f"{API}/Accounts/{config.TWILIO_ACCOUNT_SID}.json", auth=_auth(), timeout=6)
+        kind = r.json().get("type") if r.status_code == 200 else None
+    except (httpx.HTTPError, ValueError) as e:
+        log.warning("Could not ask Twilio whether this is a trial account: %s", e)
+        kind = None
+    if kind:
+        with _account_lock:
+            _account.update(type=kind, checked=time.time())
+        log.info("Twilio account type: %s", kind)
+    return kind
+
+
+def check_account_soon() -> None:
+    if config.PHONE_TRIAL == "auto" and can_dial():
+        threading.Thread(target=account_type, daemon=True).start()
+
+
+def is_trial() -> bool:
+    """PHONE_TRIAL=true/false says; auto: what Twilio said, and a trial until Twilio has said otherwise (an unknown
+    account is treated with the stricter limits, which are safe on a paid one too)."""
+    if config.PHONE_TRIAL in ("true", "1", "yes"):
+        return True
+    if config.PHONE_TRIAL in ("false", "0", "no"):
+        return False
+    with _account_lock:
+        return _account["type"] != "Full"
+
+
+def step_limit() -> int | None:
+    """The step at which a call ends politely (trial accounts only): Twilio itself stops at 10."""
+    return max(3, min(config.PHONE_MAX_STEPS, 9)) if is_trial() else None
+
+
 def lang_ok(lang: str) -> bool:
-    """Can a phone call run in this language here?"""
+    """Can a phone call run in this language here? Odia needs <Record>, which a trial account can't use."""
     if lang not in LANGS or lang not in config.PHONE_LANGUAGES:
         return False
-    return odia_ok() if lang == "od" else True
+    return (odia_ok() and not is_trial()) if lang == "od" else True
 
 
 def menu_languages() -> list[str]:
@@ -138,14 +188,39 @@ def _port_variants(url: str) -> list[str]:
     return list(dict.fromkeys([url, without, with_port]))
 
 
-def signature_ok(urls: list[str], pairs: list[tuple[str, str]], header: str) -> bool:
+def signature_match(urls: list[str], pairs: list[tuple[str, str]], header: str) -> str | None:
+    """Which of `urls` Twilio signed this request for (None: none of them, or no signature). Twilio signs with the
+    PRIMARY Auth Token of the account that owns the number: a secondary token or an API key secret never matches,
+    however many URLs are tried."""
     if not enabled() or not header:
-        return False
+        return None
+    # As bytes: a header with characters outside ASCII is just a wrong signature (comparing str would raise).
+    got = header.encode("utf-8", "replace")
     for url in urls:
         for variant in _port_variants(url):
-            if hmac.compare_digest(signature(config.TWILIO_AUTH_TOKEN, variant, pairs), header):
-                return True
-    return False
+            if hmac.compare_digest(signature(config.TWILIO_AUTH_TOKEN, variant, pairs).encode(), got):
+                return url
+    return None
+
+
+def signature_ok(urls: list[str], pairs: list[tuple[str, str]], header: str) -> bool:
+    return signature_match(urls, pairs, header) is not None
+
+
+def token_problem(token: str) -> str | None:
+    """Why `token` can't be the Auth Token Twilio signs with (None: it looks right). Twilio Auth Tokens are 32
+    characters, 0-9 and a-f. Never repeats the token."""
+    t = token or ""
+    if not t:
+        return None
+    if t[0] in "'\"" or t[-1] in "'\"":
+        return "it has quote marks around it"
+    if any(c.isspace() for c in t):
+        return "it has a space or a line break in it"
+    if not re.fullmatch(r"[0-9a-fA-F]{32}", t):
+        return (f"it is {len(t)} characters long, and Auth Tokens are 32 characters of 0-9 and a-f (an API key "
+                f"secret, or a test script's placeholder, is not the Auth Token)")
+    return None
 
 
 # ---------------------------------------------------------------- the keypad
@@ -223,15 +298,17 @@ def say(text: str, lang: str = "hi") -> str:
 
 async def speak_all(lines: list[tuple[str, str, str]], base: str) -> str:
     """lines: (text to speak, its language, a Latin-script fallback). Hindi, Telugu and Kannada use Twilio's voice
-    unless PHONE_TTS is "sarvam"; Odia always uses Sarvam. If Sarvam fails, Twilio's voice reads the text (Odia: its
-    Latin-script fallback, in the Hindi voice)."""
+    unless PHONE_TTS is "sarvam"; Odia always uses Sarvam. If Sarvam fails or takes longer than
+    PHONE_SARVAM_TIMEOUT_SECONDS (Twilio waits 5 s for each step of a trial call), Twilio's voice reads the text
+    (Odia: its Latin-script fallback, in the Hindi voice)."""
     import asyncio
 
     async def one(text: str, lang: str, fallback: str) -> str:
         if lang == "od" or config.PHONE_TTS == "sarvam":
             if speech.enabled():
                 try:
-                    token = remember_audio(await speech.synthesize(text, lang))
+                    token = remember_audio(await speech.synthesize(text, lang,
+                                                                   timeout=config.PHONE_SARVAM_TIMEOUT_SECONDS))
                     return f"<Play>{escape(base)}/phone/audio/{token}.wav</Play>"
                 except speech.SpeechError as e:
                     log.warning("Phone TTS: %s", e)
@@ -283,13 +360,13 @@ def twilio_url(url: str) -> bool:
                              url or ""))
 
 
-def fetch_recording(url: str, ext: str = "wav", tries: int = 1, wait: float = 0.5) -> bytes:
+def fetch_recording(url: str, ext: str = "wav", tries: int = 1, wait: float = 0.5, timeout: float = 20) -> bytes:
     """Twilio's docs: a <Record> answer's file "may not yet be accessible when the action callback is sent", so a
-    404 is tried again a few times (the caller is waiting on the line, so not for long)."""
+    404 is tried again a few times (the caller is waiting on the line, so not for long: `timeout` per try)."""
     if not twilio_url(url):
         raise ValueError("not a Twilio recording URL")
     for i in range(max(1, tries)):
-        r = httpx.get(f"{url}.{ext}", auth=_auth(), timeout=20, follow_redirects=True)
+        r = httpx.get(f"{url}.{ext}", auth=_auth(), timeout=timeout, follow_redirects=True)
         if r.status_code != 404 or i == tries - 1:
             break
         time.sleep(wait)

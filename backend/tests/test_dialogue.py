@@ -17,6 +17,7 @@ class FakeStore:
         self.now = now
         self.events, self.letters = [], []
         self.demo_date = None
+        self.settings = DEFAULT_SETTINGS  # v1.6.0: a test can give the helper's details
 
     def services(self, llm=None):
         def next_id():
@@ -66,11 +67,12 @@ class FakeStore:
             return {kind: f"{rec['id']}-{kind}.pdf"}
 
         return Services(
-            now=lambda: self.now, settings=lambda: DEFAULT_SETTINGS, next_receipt_id=next_id,
+            now=lambda: self.now, settings=lambda: self.settings, next_receipt_id=next_id,
             save_request=lambda r: self.reqs.__setitem__(r["id"], dict(r)), update_request=update,
             get_request=lambda rid: self.reqs.get(rid), add_checkin=add_checkin, update_case=update_case,
             delete_phone_data=delete, add_sms=sms,
-            make_application=lambda r: {"application_pdf": f"{r['id']}.pdf"},
+            make_application=lambda r, to_po=False: ({"po_application_pdf": f"{r['id']}-po.pdf"} if to_po
+                                                     else {"application_pdf": f"{r['id']}.pdf"}),
             make_allowance=lambda r: {"allowance_pdf": f"{r['id']}-allowance.pdf"}, make_letter=make_letter,
             llm_extract=llm, demo_date=self.demo_date)
 
@@ -120,7 +122,9 @@ def test_happy_path_matches_spec(store):
     assert rec["phone"] == "+91 90000 00001"
     r = c.turn("हाँ")
     assert r["ended"] and store.reqs["KKR-0001"]["shared_with_union"]
-    assert any(m["roman"] == "14 December tak kaam milna chahiye. Hum yaad dilayenge." for m in r["agent"])
+    # v1.5.0: no "we will remind you" (nothing sends reminders by itself): what to do if the work doesn't come
+    assert any(m["roman"] == "14 December tak kaam milna chahiye. Na mile, to union ke saathi ko bataiye."
+               for m in r["agent"])
 
 
 def test_share_only_on_yes(store):
@@ -329,7 +333,7 @@ def test_checkins(store):
 
 
 def test_llm_values_win_but_rules_validate(store):
-    def fake_llm(text, target, today, lang):
+    def fake_llm(text, target, today, lang, **kw):
         return {"names": [{"name": "रमेश"}], "job_card": "BH-05-002-014-001/245", "village": "रामपुर",
                 "start_date": "2026-12-01", "days": 500}
 

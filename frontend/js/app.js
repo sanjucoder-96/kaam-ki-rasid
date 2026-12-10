@@ -1,6 +1,6 @@
-import { api, uploadFile } from './api.js?v=1.4.0';
-import { Voice, support } from './voice.js?v=1.4.0';
-import { t, lang as uiLang, HTML_LANG } from './i18n.js?v=1.4.0';  // v4-lang
+import { api, uploadFile } from './api.js?v=1.6.1';
+import { Voice, support } from './voice.js?v=1.6.1';
+import { t, lang as uiLang, HTML_LANG } from './i18n.js?v=1.6.1';  // v4-lang
 
 // ------------------------------------------------------------ helpers
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -23,6 +23,8 @@ const STATE_LABEL = {
   SHARE: 'Proof saved', CALLBACK: 'Incomplete — callback?', JOBCARD_PHOTO: 'Job card photo', CHECKIN_ASK: 'Check-in call',
   CHECKIN_DAYS: 'Check-in: days worked', DELETE_CONFIRM: 'Delete data? (confirming)', ENDED: 'Call ended',
   GRIEVANCE_OFFER: 'Complaint letter? (only if they say yes)',
+  REFUSAL_OFFER: 'Block-office application? (only if they say yes)',
+  RETURNING: 'Returning caller: name check', RETURNING_NEW: 'Returning caller: ask again?',
 };
 // The Act's clocks after the due date (rules.case_steps on the server)
 const CHECKIN_LABEL = {
@@ -30,6 +32,9 @@ const CHECKIN_LABEL = {
 };
 const STEP_LABEL = {
   asked: ['माँग दर्ज', 'Asked'],
+  refused: ['पंचायत ने मना किया', 'Panchayat refused it'],
+  stamped: ['मोहर लगी', 'Dated receipt (stamp)'],
+  card_added: ['कार्ड नंबर जुड़ा', 'Job card number added'],
   due: ['काम की तारीख़', 'Work due'],
   allowance: ['भत्ता', 'Allowance paid by'],
   grievance: ['शिकायत', 'Complaint filed'],
@@ -44,6 +49,8 @@ const STEP_MARK = { done: '✓', late: '!', next: '', later: '' };
 const LETTER_NAME = {
   grievance: ['शिकायत', 'Complaint letter'], escalation: ['ज़िला स्तर', 'Letter to the district'],
   appeal: ['अपील', 'Appeal'], wages: ['मज़दूरी', 'Wage claim'],
+  refusal: ['मना करने की शिकायत', 'Refusal complaint'], ombudsperson: ['लोकपाल', 'Letter to the Ombudsperson'],
+  card_return: ['जॉब कार्ड वापसी', 'Return-the-card letter'],
 };
 
 function parseISO(d) { const [y, m, day] = d.split('-').map(Number); return new Date(y, m - 1, day); }
@@ -115,6 +122,7 @@ const S = {
   listening: false,
   skipSpeech: false,
   forceListen: false,
+  hold: false,     // v1.5.0: the presenter pressed H: no listening (and so no silence counted) until H or the mic
   gen: 0,
   rid: null,
   request: null,
@@ -167,9 +175,26 @@ function askForPin() {
   });
 }
 
+// v1.5.0: opened through a tunnel (or any address outside this computer's network) with no HELPER_PIN set: the
+// server shows nothing, so say why and what to do instead of a page full of errors.
+function showRemoteLocked() {
+  document.querySelector('main')?.setAttribute('hidden', '');
+  const box = document.createElement('section');
+  box.className = 'remote-locked';
+  box.setAttribute('role', 'alert');
+  box.innerHTML = `<h1>This app is locked here</h1>
+    <p>You opened it from outside the computer it runs on, and no helper PIN is set, so it shows no requests, names
+    or recordings to this address.</p>
+    <p>To use it from here: on the computer running the app, set <code>HELPER_PIN</code> in the <code>.env</code>
+    file, restart the app, then open this page again and sign in with that PIN.</p>
+    <p class="small">Receipt checks (the QR code on each receipt, <code>/v/…</code>) and the phone line keep working.</p>`;
+  document.body.prepend(box);
+}
+
 async function boot() {
   try {
     S.config = await api('/api/config');
+    if (S.config.remote_locked) { showRemoteLocked(); return; }
     if (S.config.auth && !S.config.signed_in) {
       await askForPin();
       S.config = await api('/api/config');
@@ -188,6 +213,7 @@ async function boot() {
     onLevel: (rms) => { $('#mic-level').style.transform = `scale(${Math.min(1, rms * 9).toFixed(3)})`; },
     onInterim: (fin, inter) => renderCaller(fin, inter),
     onNotice: (msg) => { if (!S.notices.has(msg)) { S.notices.add(msg); toast(msg, true, 6000); } },
+    sarvamMs: Math.round(((Number(S.config.sarvam_timeout) || 6) + 2) * 1000),  // v1.5.0: the server's cap + 2 s
   });
   renderModes();
   $('#caller-id').value = deviceCallerId();
@@ -231,6 +257,8 @@ function bindUI() {
   $('#dial-btn').addEventListener('click', () => startCall({ kind: 'request' }));
   $('#again-btn').addEventListener('click', resetToPrecall);
   $('#mic-btn').addEventListener('click', onMic);
+  $('#hold-chip')?.addEventListener('click', () => setHold(!S.hold));
+  document.addEventListener('keydown', onHoldKey);
   $('#hangup-btn').addEventListener('click', hangup);
   bindLangMenu();  // v4-lang
   $('#sub-chip').addEventListener('click', () => {
@@ -410,6 +438,8 @@ function resetToPrecall() {
 async function startCall({ kind = 'request', requestId = null, which = null, jump = false } = {}) {
   show('call');
   await voice.unlock();
+  voice.resetForCall();
+  setHold(false);
   const micOk = await voice.openMic();
   if (!micOk && S.config.voice === 'sarvam') {
     toast('Microphone blocked — Sarvam mode needs the mic. Use the helper box to type.', true, 7000);
@@ -458,6 +488,37 @@ async function startCall({ kind = 'request', requestId = null, which = null, jum
   await handle(resp);
 }
 
+// v1.5.0: Hold, for a presenter who wants to talk to the room mid-call. Listening stops (so nothing said to the room
+// is taken as an answer, and no silence is counted against the caller) until H is pressed again or the mic is tapped.
+function setHold(on, resume = true) {
+  S.hold = !!on;
+  const chip = $('#hold-chip');
+  if (chip) {
+    chip.setAttribute('aria-pressed', String(S.hold));
+    chip.textContent = S.hold ? '▶ Go on (H)' : '⏸ Hold (H)';
+  }
+  if (S.hold) {
+    if (S.listening) voice.abort();  // listenTurn sees "aborted" and goes idle (shown as on hold)
+    if (!voice.speaking && !S.busy && !S.ended) setMic('idle');
+    return;
+  }
+  if (S.ended || !S.callId) return;
+  if (!S.busy && !S.listening && !voice.speaking) {
+    setMic('idle');
+    if (resume) listenTurn();
+  }
+}
+
+function onHoldKey(e) {
+  if (e.key !== 'h' && e.key !== 'H') return;
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+  const tag = (e.target && e.target.tagName) || '';
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag) || (e.target && e.target.isContentEditable)) return;
+  if (S.ended || !S.callId || $('#incall').hidden) return;
+  e.preventDefault();
+  setHold(!S.hold);
+}
+
 function interruptAnd(fn) {
   if (S.ended || !S.callId) return;
   S.gen++; // stop whatever the current response was doing (speaking, then auto-listening)
@@ -491,8 +552,10 @@ async function handle(resp) {
   }
   if (resp.checkpoint_audio && resp.request_id) checkpointAudio(resp.request_id);
   if (resp.allowance?.url) S.drafted.allowance = resp.allowance.url;
+  if (resp.po_application?.url) S.drafted.po = resp.po_application.url;
   if (resp.letter) Object.assign(S.drafted.letters, resp.letter);
-  if (resp.sms) toast(`SMS sent to ${resp.sms.phone}: ${resp.sms.text}`, false, 7000);
+  // v1.5.0: honest: the prototype sends no SMS (that needs DLT registration); it notes one in the helper's outbox
+  if (resp.sms) toast(`SMS noted in the outbox for ${resp.sms.phone} (not sent: the prototype sends no SMS): ${resp.sms.text}`, false, 7000);
 
   S.skipSpeech = false;
   S.forceListen = false;
@@ -509,7 +572,7 @@ async function handle(resp) {
   }
   if (resp.ended) { openLangMenu(false); await finishCall(resp); return; }
   setMic('idle');
-  const wantListen = resp.listen && !resp.await_photo && (prefs.autoListen || S.forceListen);
+  const wantListen = resp.listen && !resp.await_photo && (prefs.autoListen || S.forceListen) && !S.hold;
   S.skipSpeech = false;
   S.forceListen = false;
   if (wantListen) listenTurn();
@@ -536,14 +599,17 @@ const MIC_EN = {
 };
 function setMic(state) {
   const m = $('#mic-btn');
+  if (state === 'idle' && S.hold && !S.ended) state = 'hold';
   m.dataset.state = state;
-  const cap = MIC_EN[state] ? `${t(S.lang, `mic_${state}`)} · ${MIC_EN[state]}` : '';  // v4-lang: the call's language
+  const cap = state === 'hold' ? `${t(S.lang, 'mic_idle')} · On hold: press H or tap the mic to go on`
+    : (MIC_EN[state] ? `${t(S.lang, `mic_${state}`)} · ${MIC_EN[state]}` : '');  // v4-lang: the call's language
   $('#mic-caption').textContent = cap;
   $('#mic-caption').setAttribute('lang', HTML_LANG[S.lang]);
 }
 
 function onMic() {
   if (S.ended || !S.callId) return;
+  if (S.hold) setHold(false, false);  // tapping the mic always means "go on"
   if (voice.speaking) { S.skipSpeech = true; S.forceListen = true; voice.cancelSpeech(); return; }
   if (S.listening) { voice.stopListening(); return; }
   if (!S.busy) listenTurn();
@@ -568,6 +634,10 @@ async function listenTurn() {
     setMic('idle');
     toast(`This browser cannot recognise ${langInfo(S.lang)?.en || S.lang} speech. Try Chrome or Edge, set SARVAM_API_KEY, or type in the helper box.`, true, 8000);
     $('#helper').open = true;
+    return;
+  }
+  if (r.event === 'error' && r.error === 'stt_retry') {  // v1.5.0: our failure, not the caller's: ask again
+    await sendTurn({ event: 'retry' });
     return;
   }
   if (r.event === 'error') {
@@ -749,20 +819,21 @@ async function finishCall(resp) {
     $('#after-eyebrow').textContent = 'Call ended · nothing saved';
     after.innerHTML = `<div class="empty-state">${resp.agent?.some((m) => m.key === 'data_deleted')
       ? `${inLang(t(S.lang, 'data_deleted'), S.lang)} All data for this caller was deleted.`
-      : `${inLang(t(S.lang, 'nothing_saved'), S.lang)} Nothing was saved for this call.`}${resp.sms ? `<p class="small">SMS: ${esc(resp.sms.text)}</p>` : ''}</div>`;
+      : `${inLang(t(S.lang, 'nothing_saved'), S.lang)} Nothing was saved for this call.`}${resp.sms ? `<p class="small">SMS in the outbox (not sent): ${esc(resp.sms.text)}</p>` : ''}</div>`;
   } else if (rec) {
     $('#after-eyebrow').textContent = S.kind === 'checkin' ? 'Check-in call ended' : 'Call ended';
     after.innerHTML = draftedHTML(resp) + receiptHTML(rec, { live: false });
     bindReceipt(after, rec);
   } else {
     $('#after-eyebrow').textContent = 'Call ended';
-    after.innerHTML = `<div class="empty-state">No request was recorded.${resp.sms ? `<p class="small">SMS: ${esc(resp.sms.text)}</p>` : ''}</div>`;
+    after.innerHTML = `<div class="empty-state">No request was recorded.${resp.sms ? `<p class="small">SMS in the outbox (not sent): ${esc(resp.sms.text)}</p>` : ''}</div>`;
   }
 }
 
 function draftedHTML(resp) {
   const docs = [];
   if (S.drafted.allowance) docs.push([S.drafted.allowance, t(S.lang, 'allowance_app'), 'Allowance request']);
+  if (S.drafted.po) docs.push([S.drafted.po, t(S.lang, 'po_app'), 'Application to the block office']);
   for (const [k, url] of Object.entries(S.drafted.letters)) docs.push([url, ...letterName(k, S.lang)]);
   let html = '';
   if (docs.length) {
@@ -800,6 +871,28 @@ function checkinButtons(r) {
   }).join('');
 }
 
+// v1.6.0: what happened to the paper at the panchayat: stamped (the 15 days count from the stamp date), refused, or
+// neither yet (the due date counted from the call is provisional). Each change is a line in the record book.
+function applicationHTML(r) {
+  if (r.status === 'work_given') return '';
+  const c = r.case || {};
+  const st = c.application?.stamped_on;
+  const ref = c.refused?.on;
+  const field = (label, name, value) => `<label>${label}<input class="input mono" type="date" name="${name}" value="${esc(value || '')}" data-was="${esc(value || '')}"></label>`;
+  const state = st ? `stamped ${fmtDateShort(st)} · the 15 days count from it`
+    : ref ? `refused ${fmtDateShort(ref)}${c.refused.via === 'voice' ? ' (said on a check-in call)' : ''}`
+      : 'not stamped yet · due date provisional';
+  // v1.6.1: before the due date the letter to the Ombudsperson is about a refusal (nothing is late yet)
+  const late = r.display_status === 'overdue' || ref || (c.grievance?.filed_on && r.days_left != null && r.days_left < 0);
+  return `<details class="case-form"${ref && !st ? ' open' : ''}><summary>Application at the panchayat <small>${esc(state)}</small></summary>
+    <form data-case="${esc(r.id)}">
+      ${field('Dated receipt (stamp) on', 'stamped_on', st)}${field('Refused on', 'refused_on', ref)}
+      <button class="btn btn-ink btn-sm" type="submit">Save</button>
+      ${ref ? `<button class="btn btn-line btn-sm" type="button" data-letter="refusal" data-rid="${esc(r.id)}">Draft block-office application + refusal complaint</button>` : ''}
+      ${late ? `<button class="btn btn-line btn-sm" type="button" data-letter="ombudsperson" data-rid="${esc(r.id)}">Draft letter to the Ombudsperson</button>` : ''}
+    </form></details>`;
+}
+
 function caseHTML(r) {
   if (!(r.steps || []).length) return '';
   const c = r.case || {};
@@ -819,7 +912,7 @@ function caseHTML(r) {
     </form></details>` : '';
   const stopped = r.calls_stopped ? `<p class="calls-stopped">${ic('bell-off')} The worker asked for no more calls on this receipt.
     <button class="btn btn-line btn-sm" type="button" data-allow="${esc(r.id)}">Worker asked to resume calls</button></p>` : '';
-  return `${stopped}${links ? `<div class="letters">${links}</div>` : ''}${form}`;
+  return `${stopped}${links ? `<div class="letters">${links}</div>` : ''}${applicationHTML(r)}${form}`;
 }
 
 async function saveCase(form) {
@@ -860,6 +953,7 @@ function fieldValue(key, f) {
     case 'names': return f.names?.length ? namesText(f.names) : null;
     case 'job_card':
       if (f.job_card) return jobCardBoxes(f.job_card_groups || []);
+      if (f.card_held) return `${ic('alert')} ${inLang(t(S.lang, 'card_held'), S.lang)}<span class="rom">with the panchayat — number to be added later</span>`;
       return f.job_card_photo ? `${ic('camera')} ${inLang(t(S.lang, 'photo_check'), S.lang)}<span class="rom">photo attached — to be checked</span>` : null;
     case 'village': return f.village ? `${esc(f.village)}${f.village_roman && f.village_roman !== f.village ? `<span class="rom">${esc(f.village_roman)}</span>` : ''}` : null;
     case 'start_date': return f.start_date ? `${inLang(f.start_date_local || f.start_date_hi, S.lang)}<span class="rom">${esc(f.start_date_en)}</span>` : null;
@@ -943,19 +1037,22 @@ function receiptHTML(r, { live }) {
   const now = new Date();
   const cp = partsOf(r.created_at) || { y: now.getFullYear(), mo: now.getMonth(), d: now.getDate(), h: '00', mi: '00' };
   const stampDate = `${String(cp.d).padStart(2, '0')} ${MONTHS_EN[cp.mo].toUpperCase()} ${cp.y}`;
-  const incomplete = r.display_status === 'incomplete';
+  // v1.6.0: a receipt saved while the job card is held is still a dated receipt ("recorded"), not a call cut short
+  const incomplete = r.display_status === 'incomplete' && !r.card_held;
   let due = '';
   if (r.display_status === 'work_given') {
     due = `<div class="due is-green"><div class="due-count">✓</div><div class="due-text"><b>${L('st_green')}</b> · work given${r.days_worked ? ` — ${r.days_worked} days logged` : ''}</div></div>`;
   } else if (r.display_status === 'overdue' && r.days_left >= 0) {
     due = `<div class="due is-red"><div class="due-count">!</div><div class="due-text"><b>${L('no_work')}</b> · no work at the due-date check-in.
       ${r.urls?.allowance_pdf ? `<a href="${esc(r.urls.allowance_pdf)}" target="_blank" rel="noopener">Allowance request PDF</a>` : ''}</div></div>`;
+  } else if (r.card_held) {  // v1.6.0 item 7: dated today; the due date is fixed when the card number is added
+    due = `<div class="due"><div class="due-count">…</div><div class="due-text"><b>${L('card_due')}</b> · work due date fixed when the card number is added, counted from ${fmtDateEn(r.created_at.slice(0, 10))}</div></div>`;
   } else if (!incomplete && r.due_date) {
     const total = Math.max(1, Math.round((parseISO(r.due_date) - new Date(cp.y, cp.mo, cp.d)) / 86400000));
     const left = r.days_left;
     const pct = Math.max(0, Math.min(100, ((total - Math.max(0, left)) / total) * 100));
     due = `<div class="due"><div class="due-count" style="color:var(--${left < 0 ? 'red' : 'ink'})">${Math.abs(left)}</div>
-      <div class="due-text">${left < 0 ? `${L('days_late')} · days overdue` : `${L('days_left')} · days left`}<br><b>${L('work_by', { d: fmtDateLocal(r.due_date, l) })}</b> · work due by ${fmtDateEn(r.due_date)}
+      <div class="due-text">${left < 0 ? `${L('days_late')} · days overdue` : `${L('days_left')} · days left`}<br><b>${L('work_by', { d: fmtDateLocal(r.due_date, l) })}</b> · work due by ${fmtDateEn(r.due_date)}${r.due_provisional ? ' <small>(provisional: counts from the stamp date once it is entered)</small>' : ''}
       <div class="due-bar"><i style="width:${pct}%"></i></div></div></div>`;
   }
   const pdf = r.urls?.application_pdf;
@@ -978,21 +1075,22 @@ function receiptHTML(r, { live }) {
           <dt>${L('f_village')} · Village</dt><dd lang="${HTML_LANG[l]}">${esc(r.village || '—')}</dd>
           <dt>${L('r_from')} · From</dt><dd>${r.start_date ? `${inLang(fmtDateLocal(r.start_date, l), l)} · ${fmtDateEn(r.start_date)}` : '—'}</dd>
           <dt>${L('r_days')} · Days</dt><dd>${r.days ?? '—'}</dd>
-          <dt>${L('f_job_card')} · Job card</dt><dd class="mono">${esc(r.job_card || (r.job_card_photo ? 'photo — to check' : '—'))}</dd>
+          <dt>${L('f_job_card')} · Job card</dt><dd class="mono">${r.job_card ? esc(r.job_card) : r.card_held ? `${L('card_held')} · with the panchayat, number to add` : esc(r.job_card_photo ? 'photo — to check' : '—')}</dd>
         </dl>
         ${due}
       </div>
       ${seal || doc ? `<div class="receipt-side">${seal}${doc}</div>` : ''}
       <div class="receipt-foot">
         ${live ? '' : timelineHTML(r, 2)}
-        ${incomplete ? `<p class="union-line">${r.callback_requested ? `${ic('phone')} Union volunteer callback requested.` : 'No callback requested.'}</p>` : ''}
+        ${incomplete && !r.card_held ? `<p class="union-line">${r.callback_requested ? `${ic('phone')} Union volunteer callback requested.` : 'No callback requested.'}</p>` : ''}
+        ${r.card_held ? `<p class="union-line">${ic('card')} Job card with the panchayat: a helper adds its number later (Requests tab).</p>` : ''}
         ${pdf ? `<div class="receipt-actions">
           <button class="btn btn-ink btn-sm" type="button" data-act="share">${ic('share')} Share PDF</button>
           <a class="btn btn-line btn-sm" href="${esc(pdf)}" download>${ic('download')} Download</a>
           <label class="btn btn-stamp btn-sm">${ic('camera')} Stamped copy<input type="file" accept="image/*" capture="environment" hidden data-act="stamped"></label>
         </div>` : ''}
         ${r.urls?.stamped_photo ? `<div class="stamped-ok"><img src="${esc(r.urls.stamped_photo)}" alt="">✓ ${L('stamped_saved')} · stamped copy saved</div>` : ''}
-        ${incomplete ? '' : `<p class="union-line">${r.shared_with_union ? `${ic('send')} Copy shared with the workers’ union.` : (live ? 'Union copy: waiting for your answer…' : 'Union copy: not shared.')}</p>`}
+        ${incomplete && !r.card_held ? '' : `<p class="union-line">${r.shared_with_union ? `${ic('send')} Copy shared with the workers’ union.` : (live ? 'Union copy: waiting for your answer…' : 'Union copy: not shared.')}</p>`}
         ${recsHTML(r.urls?.audio)}
       </div>
     </div>
@@ -1092,6 +1190,16 @@ async function loadDash() {
     } catch (err) { toast(err.message, true); b.disabled = false; }
   }));
   $('#req-list').querySelectorAll('form[data-case]').forEach((f) => f.addEventListener('submit', (e) => { e.preventDefault(); saveCase(f); }));
+  $('#req-list').querySelectorAll('form[data-card]').forEach((f) => f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const jc = f.querySelector('input[name="job_card"]').value.trim();
+    if (!jc) { toast('Type the job card number first.', true); return; }
+    try {
+      await api(`/api/requests/${f.dataset.card}/card`, { method: 'PUT', body: { job_card: jc } });
+      toast('Card number added. The due date now counts from the day the worker asked.');
+    } catch (err) { toast(err.message, true); }
+    loadDash();
+  }));
   $('#req-list').querySelectorAll('[data-letter]').forEach((b) => b.addEventListener('click', async () => {
     try {
       const rec = await api(`/api/requests/${b.dataset.rid}/letters/${b.dataset.letter}`, { method: 'POST' });
@@ -1131,12 +1239,14 @@ function reqCard(r) {
   if (r.color === 'green') tail = ' · given';
   else if (r.color === 'red' && left >= 0) tail = ' · no work (check-in)';
   else if (left != null) tail = left < 0 ? ` · ${-left}d late` : ` · ${left}d left`;
-  const dueTxt = r.due_date ? `${fmtDateEn(r.due_date)}${tail}` : '—';
+  const dueTxt = r.due_date ? `${fmtDateEn(r.due_date)}${tail}${r.due_provisional ? ' · provisional until the stamp date' : ''}`
+    : r.card_held ? 'fixed when the card number is added' : '—';
   const tampered = !!(r.seal && r.seal.details_ok === false);
   const checkins = incomplete ? '' : checkinButtons(r);
   const proof = [
     r.urls.application_pdf ? `<a class="btn btn-line" href="${esc(r.urls.application_pdf)}" target="_blank" rel="noopener">${ic('doc')} ${inLang(t(r.lang, 'application'), r.lang)} PDF</a>` : '',
     r.urls.allowance_pdf ? `<a class="btn btn-stamp" href="${esc(r.urls.allowance_pdf)}" target="_blank" rel="noopener">${ic('doc')} ${inLang(t(r.lang, 'allowance'), r.lang)} PDF</a>` : '',
+    r.urls.po_application_pdf ? `<a class="btn btn-stamp" href="${esc(r.urls.po_application_pdf)}" target="_blank" rel="noopener">${ic('doc')} ${inLang(t(r.lang, 'po_app'), r.lang)} <small>Block office</small></a>` : '',
     r.seal ? `<a class="btn btn-line" href="${esc(r.seal.path)}" target="_blank" rel="noopener">${ic('shield')} Check</a>` : '',
     r.seal && S.config?.demo_tools ? `<button class="btn btn-line" type="button" data-tamper="${esc(r.id)}">${r.seal.demo_changed ? `${ic('undo')} Undo the change` : `${ic('flask')} Simulate tampering`}</button>` : '',
   ].join('');
@@ -1155,16 +1265,36 @@ function reqCard(r) {
       <span>${ic('phone')} <span class="mono">${esc(r.phone || '')}</span></span>
       ${r.shared_with_union ? `<span>${ic('send')} union copy</span>` : ''}${r.urls.stamped_photo ? `<span>${ic('check')} stamped copy</span>` : ''}
       ${r.days_worked ? `<span>${ic('check')} ${r.days_worked} days worked</span>` : ''}${r.callback_requested ? `<span>${ic('phone')} callback requested</span>` : ''}
-      ${r.incomplete_reason ? `<span>${ic('alert')} stopped at: ${esc(r.incomplete_reason)}</span>` : ''}
+      ${r.incomplete_reason === 'card_held' ? `<span>${ic('card')} ${r.card_held ? 'job card with the panchayat · number to add' : `job card added ${fmtDateShort(r.card_added?.on)}`}</span>`
+    : r.incomplete_reason ? `<span>${ic('alert')} stopped at: ${esc(r.incomplete_reason)}</span>` : ''}
       ${r.seal && !tampered ? `<span>${ic('lock')} sealed · line ${esc(String(r.seal.line))}</span>` : ''}
       ${r.calls_stopped ? `<span>${ic('bell-off')} no more calls</span>` : ''}
     </div>
     ${timelineHTML(r)}
     ${checkins ? `<div class="req-group"><span class="req-group-label">Check-in calls</span><div class="req-actions">${checkins}</div></div>` : ''}
     ${proof ? `<div class="req-group"><span class="req-group-label">Proof</span><div class="req-actions">${proof}</div></div>` : ''}
+    ${r.incomplete_reason === 'card_held' ? cardHTML(r) : ''}
     ${incomplete ? '' : caseHTML(r)}
     ${recsHTML(r.urls.audio)}
   </article>`;
+}
+
+// v1.6.0 item 7: a receipt saved while the job card was with the mukhiya (or someone else). The helper adds the
+// number when they have it (a line of its own in the record book; the receipt's check page stays green), and can draft
+// a letter asking the block office to return the card or issue a new one.
+function cardHTML(r) {
+  const link = r.urls?.letters?.card_return;
+  const letter = `<button class="btn btn-line btn-sm" type="button" data-letter="card_return" data-rid="${esc(r.id)}">${link ? 'Redraft' : 'Draft'} letter: return the job card</button>`;
+  const open = link && r.card_held ? `<a class="btn btn-stamp btn-sm" href="${esc(link)}" target="_blank" rel="noopener">${ic('doc')} ${inLang(t(r.lang, 'l_card_return'), r.lang)}</a>` : '';
+  if (!r.card_held) {
+    return `<p class="calls-stopped">${ic('card')} Job card <span class="mono">${esc(r.job_card || '')}</span> added ${fmtDateShort(r.card_added?.on)}; the due date counts from the day the worker asked. ${letter}</p>`;
+  }
+  return `<details class="case-form" open><summary>Job card with the panchayat <small>add its number when you have it · a line in the record book</small></summary>
+    <form data-card="${esc(r.id)}">
+      <label>Job card number<input class="input mono" name="job_card" maxlength="40" placeholder="BH-05-002-014-001/245" autocomplete="off"></label>
+      <button class="btn btn-ink btn-sm" type="submit">Add card number</button>
+      ${letter}${open}
+    </form></details>`;
 }
 
 // ------------------------------------------------------------ the phone line (real calls through Twilio, see phone.py)
@@ -1290,10 +1420,15 @@ function fillSettings(s) {
   $('#s-state').innerHTML = states.map((x) => `<option>${esc(x)}</option>`).join('');
   $('#s-state').value = s.default_state || 'Bihar';
   $('#s-helpline').value = s.helpline || '';
+  $('#s-greet').value = s.greet_returning || 'phone';
   $('#s-union-name').value = s.union?.name || '';
   $('#s-union-phone').value = s.union?.phone || '';
   $('#s-block-name').value = s.block_office?.name || '';
   $('#s-block-phone').value = s.block_office?.phone || '';
+  $('#s-helper-name').value = s.helper?.name || '';
+  $('#s-helper-place').value = s.helper?.place || '';
+  $('#s-helper-hours').value = s.helper?.hours || '';
+  $('#s-grievance-day').value = s.grievance_day == null ? '' : String(s.grievance_day);
   $('#s-public').value = s.public_url || '';
   const rates = s.wage_rates || {};
   const hols = s.holidays || {};
@@ -1337,8 +1472,11 @@ async function saveSettings(e) {
     caller_id: $('#s-caller').value.trim(),
     default_state: $('#s-state').value,
     helpline: $('#s-helpline').value.trim(),
+    greet_returning: $('#s-greet').value,
     union: { name: $('#s-union-name').value.trim(), phone: $('#s-union-phone').value.trim() },
     block_office: { name: $('#s-block-name').value.trim(), phone: $('#s-block-phone').value.trim() },
+    helper: { name: $('#s-helper-name').value.trim(), place: $('#s-helper-place').value.trim(), hours: $('#s-helper-hours').value.trim() },
+    grievance_day: $('#s-grievance-day').value === '' ? null : Number($('#s-grievance-day').value),
     public_url: $('#s-public').value.trim(),
     pause_windows: pause,
     wage_rates: Object.fromEntries([...document.querySelectorAll('[data-rate]')].filter((i) => i.value.trim())

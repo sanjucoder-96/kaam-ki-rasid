@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import io
+import ipaddress
 import logging
 import os
 import re
@@ -14,6 +15,7 @@ from collections import OrderedDict
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from html import escape
 from urllib.parse import parse_qsl
 from zoneinfo import ZoneInfo
 
@@ -43,15 +45,22 @@ async def lifespan(_app):
     log.info("Data dir: %s", config.DATA_DIR)
     log.info("Voice: %s | Extractor: %s | Helper PIN: %s | Phone line: %s",
              "Sarvam AI" if speech.enabled() else "browser (no key)", config.llm_provider() or "rules (no key)",
-             "on" if auth_on() else "off", "Twilio" if phone.enabled() else "off")
+             "on" if auth_on() else "off (the dashboard answers only on this computer and its local network)",
+             "Twilio" if phone.enabled() else "off")
+    problem = phone.token_problem(config.TWILIO_AUTH_TOKEN)
+    if problem:  # the token is never logged, only what is wrong with its shape
+        log.warning("TWILIO_AUTH_TOKEN can't be the token Twilio signs calls with: %s. Every call will get "
+                    "'403 bad signature'. Use the Auth Token from Twilio Console > Account Info, then recreate the "
+                    "container (docker compose up -d --force-recreate).", problem)
     try:
         _seed_once()
     except Exception as e:  # noqa: BLE001
         log.warning("Could not seed sample data: %s", e)
+    phone.check_account_soon()  # v1.5.0: a trial account gets the step limit and no Odia (needs <Record>)
     yield
 
 
-app = FastAPI(title="Kaam Ki Rasid", version="1.4.0", lifespan=lifespan)
+app = FastAPI(title="Kaam Ki Rasid", version="1.6.1", lifespan=lifespan)
 
 _calls: "OrderedDict[str, Call]" = OrderedDict()
 _calls_lock = threading.RLock()              # guards the _calls table only
@@ -125,11 +134,42 @@ def _signed_in(request: Request) -> bool:
     return not auth_on() or _token_ok(request.cookies.get(AUTH_COOKIE) or "")
 
 
+# v1.5.0: with no HELPER_PIN the app used to answer anyone who could reach it, and a tunnel for the phone line put
+# every name, job card and recording on the internet. Now, with no PIN, the dashboard and its API answer only
+# visitors on this computer or its local network who reach the app directly; anyone else is asked to set a PIN.
+# The phone line's webhooks (signed by Twilio) and the public receipt check (/v/..., /api/verify/...) stay open.
+_PROXY_HEADERS = ("x-forwarded-for", "forwarded", "x-real-ip", "cf-connecting-ip", "cf-ray", "true-client-ip",
+                  "x-forwarded-host", "fly-client-ip")
+
+
+def _local(request: Request) -> bool:
+    """On this computer or its local network, and not through a tunnel or proxy (they add forwarding headers:
+    cloudflared adds Cf-Connecting-Ip and X-Forwarded-For)."""
+    if any(h in request.headers for h in _PROXY_HEADERS):
+        return False
+    host = request.client.host if request.client else ""
+    if host == "testclient":  # Starlette's test client
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return not ip.is_global  # loopback, 10.x, 172.16-31.x, 192.168.x, link-local, Docker's bridge, a hotspot
+
+
+def _remote_without_pin(request: Request) -> bool:
+    return not auth_on() and not _local(request)
+
+
 @app.middleware("http")
 async def guard(request: Request, call_next):
     path = request.url.path
-    if path.startswith("/api/") and path not in OPEN_PATHS and not path.startswith(OPEN_PREFIXES) \
-            and not _signed_in(request):
+    guarded = path.startswith("/api/") and path not in OPEN_PATHS and not path.startswith(OPEN_PREFIXES)
+    if guarded and _remote_without_pin(request):
+        resp = JSONResponse({"detail": "helper_pin_needed"}, status_code=403)
+    elif guarded and not _signed_in(request):
         resp = JSONResponse({"detail": "helper_login_required"}, status_code=401)
     else:
         resp = await call_next(request)
@@ -196,8 +236,8 @@ def _verify_info(rec: dict, origin: str = "") -> dict | None:
             "line": line["seq"]}
 
 
-def _make_application(rec: dict, origin: str = "") -> dict:
-    return pdfgen.make_application(rec, _req_dir(rec["id"]), verify=_verify_info(rec, origin))
+def _make_application(rec: dict, origin: str = "", to_po: bool = False) -> dict:
+    return pdfgen.make_application(rec, _req_dir(rec["id"]), verify=_verify_info(rec, origin), to_po=to_po)
 
 
 def _make_allowance(rec: dict, origin: str = "") -> dict:
@@ -216,6 +256,25 @@ def _clock(as_of: date | None = None):
     return lambda: now().replace(year=as_of.year, month=as_of.month, day=as_of.day)
 
 
+def _demo_case(as_of: date):
+    """v1.6.1: what a demo check-in call saves on the receipt's case (a refusal, a complaint, ...) carries the date it
+    acted as of, so a letter drafted from the dashboard later can follow it (see _letter_as_of)."""
+    def update(rid: str, changes: dict, event: str):
+        marked = {k: ({**v, "demo_on": as_of.isoformat()} if isinstance(v, dict) else v) for k, v in changes.items()}
+        return store.update_case(rid, marked, event)
+    return update
+
+
+def _letter_as_of(rec: dict) -> date | None:
+    """v1.6.1, demo only: after a check-in call that jumped ahead to its deadline (DEMO_TOOLS), a letter drafted from
+    the dashboard is dated as of the latest such day and marked as a demo, so it never quotes a date after its own."""
+    today = now().date()
+    days = [rules._d(c.get("t")) for c in rec.get("checkins") or [] if c.get("demo_date")]
+    days += [rules._d(v.get("demo_on")) for v in (rec.get("case") or {}).values() if isinstance(v, dict)]
+    days = [d for d in days if d and d > today]
+    return max(days) if days else None
+
+
 def services(origin: str = "", as_of: date | None = None) -> Services:
     """`origin`: the address the call was started from, used in the receipt's QR code if no public address is set.
     `as_of`: demo only (DEMO_TOOLS), a check-in call that acts as if today were its deadline. Everything it saves
@@ -223,9 +282,10 @@ def services(origin: str = "", as_of: date | None = None) -> Services:
     return Services(
         now=_clock(as_of), settings=store.get_settings, next_receipt_id=store.next_receipt_id,
         save_request=store.save_new_receipt, update_request=store.update_request, get_request=store.get_request,
-        add_checkin=store.add_checkin, update_case=store.update_case, delete_phone_data=store.delete_phone_data,
+        add_checkin=store.add_checkin, update_case=_demo_case(as_of) if as_of else store.update_case,
+        delete_phone_data=store.delete_phone_data,
         add_sms=store.add_sms,
-        make_application=lambda rec: _make_application(rec, origin),
+        make_application=lambda rec, to_po=False: _make_application(rec, origin, to_po),
         make_allowance=lambda rec: _make_allowance(rec, origin),
         make_letter=lambda kind, rec: _make_letter(kind, rec, origin, as_of),
         llm_extract=llm.extract if config.llm_provider() else None, demo_date=as_of)
@@ -271,7 +331,7 @@ _UNSET = object()
 def view(rec: dict, line=_UNSET) -> dict:
     """What the web app gets for a receipt. `line`: its first line in the record book, if already looked up."""
     today = now().date()
-    due = date.fromisoformat(rec["due_date"]) if rec.get("due_date") else None
+    due = rules.effective_due(rec)  # v1.6.0: from the office's stamp date once a helper enters it
     status = rec.get("status") or "waiting"
     display = "overdue" if (status == "waiting" and due and today > due) else status
     color = {"work_given": "green", "waiting": "amber", "overdue": "red", "incomplete": "grey"}.get(display, "amber")
@@ -281,7 +341,7 @@ def view(rec: dict, line=_UNSET) -> dict:
               "roman": n["name"] if is_latin(n["name"]) else to_roman(n["name"])} for n in rec.get("names") or []]
     out = {k: v for k, v in rec.items() if k not in (
         "application_pdf", "application_png", "allowance_pdf", "stamped_photo", "job_card_photo", "audio", "seal",
-        "demo_tampered", "letters")}
+        "demo_tampered", "letters", "po_application_pdf")}
     settings = store.get_settings()
     case = rec.get("case") or {}
     dates = rules.case_dates(rec, settings)
@@ -291,6 +351,13 @@ def view(rec: dict, line=_UNSET) -> dict:
         if rec.get("village") else None,
         "display_status": display,
         "color": color,
+        "due_date": due.isoformat() if due else None,
+        "due_date_from_call": rec.get("due_date"),
+        # v1.6.0 item 7: the card was with the mukhiya (or someone else) on the call; a helper adds its number later
+        "job_card": rules.job_card_of(rec),
+        "card_held": rec.get("incomplete_reason") == "card_held" and not rules.card_added(rec),
+        "card_added": rules.card_added(rec) or None,
+        "due_provisional": bool(due and not rules.stamped_on(rec) and status == "waiting"),
         "days_left": (due - today).days if due else None,
         "checkin_before": (due - timedelta(days=5)).isoformat() if due else None,
         "checkin_due": due.isoformat() if due else None,
@@ -303,6 +370,7 @@ def view(rec: dict, line=_UNSET) -> dict:
             "application_pdf": _file_url(rid, "application.pdf") if rec.get("application_pdf") else None,
             "application_png": _file_url(rid, "application.png") if rec.get("application_png") else None,
             "allowance_pdf": _file_url(rid, "allowance.pdf") if rec.get("allowance_pdf") else None,
+            "po_application_pdf": _file_url(rid, "application-po.pdf") if rec.get("po_application_pdf") else None,
             "stamped_photo": _file_url(rid, "stamped") if rec.get("stamped_photo") else None,
             "job_card_photo": _file_url(rid, "jobcard") if rec.get("job_card_photo") else None,
             "audio": [_file_url(rid, f"audio-{i}") for i, _ in enumerate(rec.get("audio") or [])],
@@ -314,7 +382,7 @@ def view(rec: dict, line=_UNSET) -> dict:
 
 def _open_checkins(rec: dict, dates: dict, today: date) -> dict:
     """The check-in calls a helper can start for this receipt now, with the date each is due."""
-    if rec.get("incomplete_reason") or not rec.get("due_date") or rec.get("status") == "incomplete":
+    if not rules.has_clock(rec):  # (a card added later counts: its sealed line carries the due date)
         return {}
     case = rec.get("case") or {}
     late = rec.get("status") == "overdue" or (dates.get("due") and today >= dates["due"])
@@ -347,6 +415,8 @@ def _call_response(call: Call, resp: dict) -> dict:
         resp["allowance"] = {"url": _file_url(call.request_id, "allowance.pdf")}
     if resp.get("letter") and call.request_id:
         resp["letter"] = {k: _file_url(call.request_id, f"letter-{k}.pdf") for k in resp["letter"]}
+    if resp.get("po_application") and call.request_id:  # v1.6.0: the application for the block office
+        resp["po_application"] = {"url": _file_url(call.request_id, "application-po.pdf")}
     if call.request_id and store.get_request(call.request_id):
         resp["request"] = view(store.get_request(call.request_id))
     resp["keypad"] = None if resp.get("ended") else phone.hint_for(call.state, call.pending)
@@ -406,12 +476,16 @@ def logout():
 
 @app.get("/api/config")
 def get_config(request: Request):
+    if _remote_without_pin(request):  # v1.5.0: nothing about the app or its settings for an internet visitor
+        return {"app": "Kaam Ki Rasid", "version": app.version, "auth": False, "signed_in": False,
+                "remote_locked": True}
     if not _signed_in(request):
         return {"app": "Kaam Ki Rasid", "version": app.version, "auth": True, "signed_in": False}
     return {
         "auth": auth_on(), "signed_in": True,
         "app": "Kaam Ki Rasid", "version": app.version,
         "voice": "sarvam" if speech.enabled() else "browser",
+        "sarvam_timeout": config.SARVAM_TIMEOUT_SECONDS,  # v1.5.0: the browser waits this + 2 s, then goes on alone
         "extractor": config.llm_provider() or "rules",
         "today": now().date().isoformat(),
         "demo_today": bool(config.DEMO_TODAY),
@@ -455,7 +529,7 @@ class Lang(BaseModel):
 
 def _checkin_plan(rec: dict, which: str, jump: bool) -> tuple[str, date | None]:
     """Which check-in call may start now, and for a demo jump, the date it acts as of."""
-    if rec.get("status") == "incomplete" or not rec.get("due_date"):
+    if not rules.has_clock(rec):
         raise HTTPException(400, "incomplete requests have no check-in calls")
     case = rec.get("case") or {}
     if case.get("calls_stopped_on"):
@@ -476,6 +550,25 @@ def _checkin_plan(rec: dict, which: str, jump: bool) -> tuple[str, date | None]:
     return which, (day if day and day > now().date() else None)
 
 
+def _digits(phone_no: str | None) -> str:
+    d = re.sub(r"\D", "", phone_no or "")
+    return d[-10:] if len(d) >= 10 else ""
+
+
+def _returning_receipt(caller: str, channel: str, settings: dict | None = None) -> str | None:
+    """v1.6.0: the newest receipt made from this phone number, if returning callers are greeted on this channel
+    (Settings: "phone" = the phone line only, the default; "all" = the call screen too, for a demo; "off")."""
+    mode = (settings or store.get_settings()).get("greet_returning") or "phone"
+    if mode == "off" or (mode == "phone" and channel != "phone"):
+        return None
+    want = _digits(caller)
+    if not want:
+        return None
+    mine = [r for r in store.list_requests() if _digits(r.get("phone")) == want and not r.get("sample")
+            and (r.get("names") or [{}])[0].get("name")]
+    return max(mine, key=lambda r: r.get("created_at") or "")["id"] if mine else None
+
+
 @app.post("/api/calls")
 def start_call(body: StartCall, request: Request):
     settings = store.get_settings()
@@ -488,7 +581,9 @@ def start_call(body: StartCall, request: Request):
         call = Call(services(_origin_of(request), as_of), kind="checkin", lang=rec.get("lang", "hi"),
                     caller_id=rec.get("phone", ""), request_id=rec["id"], which=which)
     else:
-        call = Call(services(_origin_of(request)), kind="request", lang=P.norm_lang(body.lang), caller_id=caller)
+        returning = _returning_receipt(caller, "web", settings)
+        call = Call(services(_origin_of(request)), kind="request", lang=P.norm_lang(body.lang), caller_id=caller,
+                    returning=returning)
     resp = call.start()
     if call.svc.demo_date:
         resp["demo_date"] = call.svc.demo_date.isoformat()
@@ -662,7 +757,8 @@ def get_file(rid: str, name: str):
     if not rec:
         raise HTTPException(404, "not found")
     key = {"application.pdf": "application_pdf", "application.png": "application_png",
-           "allowance.pdf": "allowance_pdf", "stamped": "stamped_photo", "jobcard": "job_card_photo"}.get(name)
+           "allowance.pdf": "allowance_pdf", "stamped": "stamped_photo", "jobcard": "job_card_photo",
+           "application-po.pdf": "po_application_pdf"}.get(name)
     media_type = None
     if key:
         path = rec.get(key)
@@ -728,6 +824,43 @@ def demo_tamper(rid: str):
     return view(rec)
 
 
+class CardAdd(BaseModel):
+    job_card: str = Field(max_length=40)
+
+
+@app.put("/api/requests/{rid}/card")
+def add_card(rid: str, body: CardAdd, request: Request):
+    """v1.6.0 item 7: the job card number for a receipt saved while the card was with the mukhiya (or someone else).
+    It goes in as a line of its own in the record book: the receipt's sealed fields never change, so its check page
+    stays green. The due date is fixed now, counted from the day the worker asked (Sec. 11(1)), and the clocks start."""
+    rec = store.get_request(rid)
+    if not rec:
+        raise HTTPException(404, "not found")
+    if rec.get("incomplete_reason") != "card_held":
+        raise HTTPException(400, "Only a receipt saved while the job card was with someone else takes a card number "
+                                 "later.")
+    jc = re.sub(r"\s+", "-", (body.job_card or "").strip().upper()).replace("–", "-").replace("—", "-")
+    if not rules.valid_job_card(jc):
+        raise HTTPException(400, "job_card: write it as on the card, e.g. BH-05-002-014-001/245")
+    asked = date.fromisoformat(rec["created_at"][:10])
+    start = rules._d(rec.get("start_date"))
+    pause_end = rules._d((rec.get("farm_pause") or {}).get("end"))
+    if start and pause_end and start <= pause_end:  # a date kept inside a farm pause: work opens the day after it
+        start = pause_end + timedelta(days=1)
+    if not start:
+        raise HTTPException(400, "This receipt has no start date: finish it with the worker first.")
+    added = {"job_card": jc, "on": now().date().isoformat(), "due_date": rules.due_date(asked, start).isoformat()}
+    rec = store.update_case(rid, {"card_added": added}, "card_added") or rec
+    rec = store.update_request(rid, {"status": "waiting"}) or rec
+    # the application again, now with the number (its QR code still checks the same sealed receipt)
+    try:
+        files = _make_application({**rec, "job_card": jc, "due_date": added["due_date"]}, _origin_of(request))
+        rec = store.update_request(rid, files) or rec
+    except Exception:  # noqa: BLE001 - the sealed line is what counts; a PDF problem must not lose it
+        log.exception("Could not make the application PDF again for %s", rid)
+    return view(rec)
+
+
 class CaseUpdate(BaseModel):
     """What a helper learns later: when the union filed the complaint and its registration number, the date of an
     order on it, the real muster-roll closing date, or that the worker wants calls again."""
@@ -736,6 +869,8 @@ class CaseUpdate(BaseModel):
     order_on: str | None = Field(None, max_length=10)
     muster_closed_on: str | None = Field(None, max_length=10)
     calls_stopped: bool | None = None
+    stamped_on: str | None = Field(None, max_length=10)   # v1.6.0: the date on the office's dated receipt
+    refused_on: str | None = Field(None, max_length=10)   # v1.6.0: the panchayat would not take the application
 
 
 def _case_date(name: str, v: str | None, rec: dict) -> str | None:
@@ -756,7 +891,7 @@ def put_case(rid: str, body: CaseUpdate):
     rec = store.get_request(rid)
     if not rec:
         raise HTTPException(404, "not found")
-    if rec.get("status") == "incomplete" or not rec.get("due_date"):
+    if not rules.has_clock(rec):
         raise HTTPException(400, "incomplete requests have no deadlines")
     case = rec.get("case") or {}
     given = body.model_fields_set
@@ -784,6 +919,12 @@ def put_case(rid: str, body: CaseUpdate):
             raise HTTPException(400, "The muster roll date is for receipts where work was given.")
         closed = _case_date("muster_closed_on", body.muster_closed_on, rec)
         changes["wages"] = {"muster_closed_on": closed} if closed else None
+    if "stamped_on" in given:  # the due date and every clock after it now count from this date
+        st = _case_date("stamped_on", body.stamped_on, rec)
+        changes["application"] = {"stamped_on": st} if st else None
+    if "refused_on" in given:
+        on = _case_date("refused_on", body.refused_on, rec)
+        changes["refused"] = {"on": on, "via": "helper"} if on else None
     if "calls_stopped" in given and body.calls_stopped is not None:
         changes["calls_stopped_on"] = now().date().isoformat() if body.calls_stopped else None
     if not changes:
@@ -809,12 +950,31 @@ def draft_letter(rid: str, kind: str, request: Request):
         raise HTTPException(400, "Enter the date of the order first: the 45 days for an appeal run from it.")
     if kind == "wages" and rec.get("status") != "work_given":
         raise HTTPException(400, "Wage claims are for receipts where work was given.")
-    today = now().date().isoformat()
+    if kind == "refusal" and not case.get("refused"):
+        raise HTTPException(400, "Enter the date the panchayat refused the application first.")
+    if kind == "card_return" and rec.get("incomplete_reason") != "card_held":
+        raise HTTPException(400, "This letter is for a receipt saved while the job card was with someone else.")
+    as_of = _letter_as_of(rec)  # v1.6.1: demo only, after a check-in call that jumped ahead
+    day = as_of or now().date()
+    if kind == "ombudsperson":
+        if rec.get("status") == "work_given":
+            raise HTTPException(400, "Work was given on this receipt.")
+        late = rules.work_late(rec, day)
+        if not (late or case.get("grievance") or case.get("refused")):
+            raise HTTPException(400, "A letter to the Ombudsperson is for work that is late, refused or already "
+                                     "complained of.")
+        if not late and not case.get("refused"):  # v1.6.1: nothing may say "no work by" a date still to come
+            raise HTTPException(400, "Before the due date, a letter to the Ombudsperson is about a refused "
+                                     "application: enter the date the panchayat refused it first.")
+    today = day.isoformat()
     if kind == "escalation" and not case.get("escalation"):
         rec = store.update_case(rid, {"escalation": {"drafted_on": today, "to": "district"}}, "escalation") or rec
     if kind == "appeal":
         rec = store.update_case(rid, {"appeal": {"drafted_on": today}}, "appeal") or rec
-    files = _make_letter(kind, rec, _origin_of(request))
+    if kind == "refusal":  # v1.6.0: the complaint says the application for the block office is attached: make it too
+        rec = store.update_case(rid, {"refusal": {"drafted_on": today, "via": "helper"}}, "refusal_drafted") or rec
+        rec = store.update_request(rid, _make_application(rec, _origin_of(request), to_po=True)) or rec
+    files = _make_letter(kind, rec, _origin_of(request), as_of)
     rec = store.update_request(rid, {"letters": {**(rec.get("letters") or {}), **files}})
     if not rec:
         raise HTTPException(404, "not found")
@@ -851,22 +1011,164 @@ async def _twilio_form(request: Request) -> list[tuple[str, str]]:
 
 
 def _phone_base(request: Request) -> str:
-    return _verify_base(_origin_of(request))
+    """The address Twilio reaches this app on, for the absolute URLs in our TwiML (<Play>, recording callbacks): the
+    one Twilio's signature proved it used for this very webhook. Otherwise (a helper's request to call out) the
+    public address (Settings, then PUBLIC_URL), else the address the request came in on."""
+    return getattr(request.state, "twilio_base", None) or _verify_base(_origin_of(request))
+
+
+def _first_value(request: Request, name: str) -> str:
+    return request.headers.get(name, "").split(",")[0].strip()
+
+
+def _twilio_candidates(request: Request) -> list[tuple[str, str]]:
+    """(base, full URL) for every address Twilio may have requested this webhook on, most likely first.
+
+    Twilio signs the exact URL saved for the number (or the action URL in our TwiML), scheme, host, path and query
+    included. Behind a tunnel the app itself only sees http://localhost, so the URL is rebuilt from the Host and
+    X-Forwarded-Host headers with https and http, and the public address in Settings and in PUBLIC_URL are tried
+    too (both: a stale address in Settings must not hide a correct PUBLIC_URL). Trying more addresses lets no one
+    else in: a request still needs Twilio's signature, made with the auth token."""
+    raw = request.scope.get("raw_path")
+    paths = ([raw.decode("latin-1")] if isinstance(raw, (bytes, bytearray)) and raw else []) + [request.url.path]
+    qs = request.scope.get("query_string") or b""
+    q = qs.decode("utf-8", "replace") if isinstance(qs, (bytes, bytearray)) else str(qs)
+    tails = [p + (f"?{q}" if q else "") for p in dict.fromkeys(paths)]
+    cf = re.search(r'"scheme"\s*:\s*"(https?)"', request.headers.get("cf-visitor", ""))
+    schemes = [s for s in dict.fromkeys([_first_value(request, "x-forwarded-proto").lower(), cf.group(1) if cf else "",
+                                         "https", request.url.scheme, "http"]) if s in ("http", "https")]
+    bases = [f"{s}://{h}" for h in dict.fromkeys([_first_value(request, "x-forwarded-host"),
+                                                 request.headers.get("host", "")]) if h and _HOST_RE.fullmatch(h)
+             for s in schemes]
+    bases += [store.get_settings().get("public_url") or "", config.PUBLIC_URL]
+    return [(b, b + t) for b in dict.fromkeys(x.rstrip("/") for x in bases if x) for t in tails]
+
+
+_refused: list[float] = []      # when the app last logged a refused webhook in detail (at most 30 an hour)
+_verified: set[str] = set()     # addresses already logged as working
+_trial_signer = secrets.token_bytes(32)
+
+
+def _redact_phone_query(url: str) -> str:
+    path, _, query = url.partition("?")
+    if any(k in ("trial_key", "ticket") for k, _ in parse_qsl(query, keep_blank_values=True)):
+        return path + "?[redacted]"
+    return url
+
+
+class _PhoneAccessFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) == 5 and isinstance(args[2], str) and args[2].startswith("/phone/"):
+            # Uvicorn's request-target may contain encoded parameter names too.
+            record.args = (*args[:2], args[2].partition("?")[0], *args[3:])
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(_PhoneAccessFilter())
+
+
+def _trial_ticket(path: str, cid: str, sid: str) -> str:
+    return hmac.new(_trial_signer, f"{path}|{cid}|{sid}".encode(), "sha256").hexdigest()
+
+
+def _trial_authenticated(request: Request, fields: dict) -> bool:
+    """The trial console may omit Twilio's signature. Authenticate its inbound URL with an independent key,
+    and each Gather with a separate, call-bound credential valid only during the trial's ten-minute call."""
+    digest = config.PHONE_TRIAL_KEY_SHA256
+    if (config.PHONE_TRIAL != "true" or not re.fullmatch(r"[0-9a-f]{64}", digest)
+            or not config.PUBLIC_URL.startswith("https://") or not config.TWILIO_ACCOUNT_SID
+            or fields.get("AccountSid") != config.TWILIO_ACCOUNT_SID):
+        return False
+    sid = fields.get("CallSid", "")
+    if not re.fullmatch(r"CA[0-9a-fA-F]{32}", sid):
+        return False
+    path = request.url.path.rstrip("/")
+    params = request.query_params
+    if path == "/phone/voice":
+        key = params.get("trial_key", "")
+        return (fields.get("Direction") == "inbound" and bool(key)
+                and hmac.compare_digest(hashlib.sha256(key.encode()).hexdigest(), digest))
+    if path not in ("/phone/lang", "/phone/turn") or set(params) != {"c", "ticket"}:
+        return False
+    cid = params["c"]
+    with _calls_lock:
+        call, meta = _calls.get(cid), _phone_meta.get(cid)
+        if (not call or call.phone_sid != sid or call.ended or not meta or not meta.get("trial_gateway")
+                or meta.get("ended_at") or time.time() - meta["started"] > 600):
+            return False
+    return hmac.compare_digest(params["ticket"].encode(), _trial_ticket(path, cid, sid).encode())
+
+
+def _phone_action(base: str, path: str, call: Call) -> str:
+    url = f"{base}{path}?c={call.id}"
+    with _calls_lock:
+        if _phone_meta.get(call.id, {}).get("trial_gateway"):
+            return url + "&ticket=" + _trial_ticket(path, call.id, call.phone_sid)
+    return url
+
+
+def _printable(s: str, n: int = 300) -> str:
+    """For the log only: no line breaks or other control characters from a request, and not too long."""
+    return re.sub(r"[^\x21-\x7e]", "?", _redact_phone_query(s))[:n]
+
+
+def _log_refused(request: Request, cands: list[tuple[str, str]], pairs: list[tuple[str, str]], header: str) -> None:
+    """Enough to tell a wrong URL from a wrong token: whether the signature headers came, which URLs were tried and
+    the form's field names. Never the token, phone numbers or any form value."""
+    t = time.time()
+    _refused[:] = [x for x in _refused if t - x < 3600]
+    if len(_refused) >= 30:
+        log.warning("Twilio webhook %s refused: bad signature (more details muted for an hour)",
+                    _printable(request.url.path, 80))
+        return
+    _refused.append(t)
+    names = sorted({_printable(k, 40) for k, _ in pairs})
+    shared_key = bool(request.headers.get("x-twilio-webhooks-signature-settings"))
+    log.warning("Twilio webhook refused (403 bad signature): %s %s | signature header present: %s | shared-key "
+                "header present: %s | URLs checked (each also with and without :443 / :80): %s | form fields (%d): %s",
+                request.method, _printable(request.url.path, 80), "yes" if header else "NO",
+                "yes" if shared_key else "no", " , ".join(_printable(u) for _, u in cands[:12]), len(names),
+                ", ".join(names[:60]) or "none")
+    if not header:
+        log.warning("No X-Twilio-Signature header: this request cannot be authenticated by signature. "
+                    "For a trial console, check its configured inbound webhook credential.")
+    elif shared_key:
+        log.warning("Twilio signed this webhook with a webhook shared key, not the auth token. Remove the shared-key "
+                    "rule in Twilio (Webhook settings) so Twilio signs with the auth token again.")
+    else:
+        log.warning("If one of those URLs is exactly the Voice URL saved for the number in Twilio, the token is the "
+                    "cause: the app needs the PRIMARY Auth Token of the account that owns the number (Twilio Console > "
+                    "Account Info), not a secondary token or an API key secret. Check it without a call: "
+                    "docker compose exec app python tools/twilio_check.py")
 
 
 async def _phone_request(request: Request) -> dict:
-    """Every phone webhook: the line must be on and the request signed by Twilio."""
+    """Prefer Twilio signatures. Only an explicitly configured trial line accepts scoped URL credentials."""
     if not phone.enabled():
         raise HTTPException(404, "not found")
     pairs = await _twilio_form(request)
-    q = request.url.query
-    tail = request.url.path + (f"?{q}" if q else "")
-    origin = _origin_of(request)
-    urls = [b + tail for b in dict.fromkeys([origin, _verify_base(origin)]) if b]
-    if not phone.signature_ok(urls, pairs, request.headers.get("x-twilio-signature", "")):
-        log.warning("Phone webhook %s with a bad signature", request.url.path)
+    cands = _twilio_candidates(request)
+    header = request.headers.get("x-twilio-signature", "")
+    fields = dict(pairs)
+    if not header and _trial_authenticated(request, fields):
+        request.state.twilio_base = config.PUBLIC_URL
+        request.state.trial_gateway = True
+        return fields
+    url = phone.signature_match([u for _, u in cands], pairs, header)
+    if url is None:
+        _log_refused(request, cands, pairs, header)
         raise HTTPException(403, "bad signature")
-    return dict(pairs)
+    base = next(b for b, u in cands if u == url)
+    request.state.twilio_base = base
+    if base not in _verified and len(_verified) < 50:
+        _verified.add(base)
+        log.info("Phone line: Twilio's signature checks out for %s", _printable(url))
+    # A signed first request can still be followed by an unsigned trial Gather.
+    if "trial_key" in request.query_params and _trial_authenticated(request, fields):
+        request.state.trial_gateway = True
+        request.state.twilio_base = config.PUBLIC_URL
+    return fields
 
 
 def _register_phone(call: Call, sid: str | None, direction: str) -> None:
@@ -914,6 +1216,20 @@ def _phone_ended(call: Call, outcome: str | None = None) -> None:
     _phone_mark(call, ended_at=time.time(), outcome=outcome)
 
 
+def _phone_hop(call: Call) -> None:
+    """v1.5.0: one more step of Twilio's action/redirect chain for this call. On a trial account Twilio ends the
+    call itself when the chain reaches 10 steps, so the step the app allows last (phone.step_limit) takes the
+    caller's answer and then ends the call in words (Call.last_step) instead of asking another question."""
+    with _calls_lock:
+        m = _phone_meta.get(call.id)
+        hops = (m.get("hops") or 0) + 1 if m is not None else 0
+        if m is not None:
+            m["hops"] = hops
+    limit = phone.step_limit()
+    if limit and hops >= limit:
+        call.last_step = True
+
+
 def _phone_gone() -> Response:
     return _xml(phone.response(phone.say(phone.HINTS["gone"]["hi"]) + "<Hangup/>"))
 
@@ -946,11 +1262,12 @@ async def _phone_twiml(call: Call, resp: dict, base: str) -> Response:
     if key and (call.lang != "od" or key == "yes_no" or keys_first):
         lines.append((phone.HINTS[key][call.lang], call.lang, phone.HINTS[key]["hi"]))
     inner = await phone.speak_all(lines, base)
-    return _xml(phone.response(phone.listen(inner, f"/phone/turn?c={call.id}", call.lang, yes_no=key == "yes_no",
+    return _xml(phone.response(phone.listen(inner, _phone_action(base, "/phone/turn", call), call.lang, yes_no=key == "yes_no",
                                             keys_first=keys_first)))
 
 
 @app.post("/phone/voice")
+@app.post("/phone/voice/", include_in_schema=False)  # a Voice URL saved with a slash at the end (was a 405)
 async def phone_voice(request: Request, lang: str = ""):
     """Someone called our number. With more than one language on offer, a menu first ("press 1 for Hindi ...").
     A number set up for one language (Voice URL /phone/voice?lang=te) goes straight to the consent question."""
@@ -959,15 +1276,19 @@ async def phone_voice(request: Request, lang: str = ""):
         raise HTTPException(400, "CallSid missing")
     number = phone.e164(f.get("From", ""))
     langs = phone.menu_languages()
+    caller = phone.pretty(number) if number else f"unknown-{secrets.token_hex(3)}"
     call = Call(services(_origin_of(request)), kind="request", lang=langs[0] if langs else "hi", channel="phone",
-                caller_id=phone.pretty(number) if number else f"unknown-{secrets.token_hex(3)}")
+                caller_id=caller, returning=_returning_receipt(caller if number else "", "phone"))
     _register_phone(call, f["CallSid"], "in")
+    if getattr(request.state, "trial_gateway", False):
+        _phone_mark(call, trial_gateway=True)
     base = _phone_base(request)
     if lang and phone.lang_ok(lang):
         call.lang = lang
     elif len(langs) > 1:
         menu = await phone.speak_all(phone.menu_lines(), base)
-        return _xml(phone.response(f'<Gather input="dtmf" numDigits="1" timeout="4" action="/phone/lang?c={call.id}" '
+        action = escape(_phone_action(base, "/phone/lang", call), quote=True)
+        return _xml(phone.response(f'<Gather input="dtmf" numDigits="1" timeout="4" action="{action}" '
                                    f'method="POST" actionOnEmptyResult="true">{menu}</Gather>'))
     resp = await run_in_threadpool(_phone_step, call, call.start)
     return await _phone_twiml(call, resp, base)
@@ -981,6 +1302,7 @@ async def phone_lang(request: Request, c: str = ""):
     call = _phone_call(c, f.get("CallSid"))
     if not call or call.ended:
         return _phone_gone()
+    _phone_hop(call)
     if call.transcript:  # asked twice: carry on where the call is
         resp = await run_in_threadpool(_phone_step, call, call.recover)
     else:
@@ -1007,10 +1329,11 @@ async def _phone_heard(url: str, lang: str) -> tuple[str | None, str | None, flo
     """An Odia answer: the short recording on Twilio, transcribed by Sarvam, then deleted from Twilio.
     Returns (text, Sarvam's language, its probability, whether it failed)."""
     try:
-        audio = await run_in_threadpool(phone.fetch_recording, url, "wav", 6)
+        audio = await run_in_threadpool(phone.fetch_recording, url, "wav", 6, 0.5, 3)  # the caller is waiting
         if len(audio) > MAX_STT:
             raise ValueError("answer too long")
-        out = await speech.transcribe(audio, "answer.wav", "audio/wav", lang)
+        out = await speech.transcribe(audio, "answer.wav", "audio/wav", lang,
+                                      timeout=config.PHONE_SARVAM_TIMEOUT_SECONDS * 2)
         text = (out.get("transcript") or "").strip()
         return text or None, out.get("language_code"), out.get("language_probability"), False
     except Exception as e:  # noqa: BLE001 - counts as "not understood": the call asks again
@@ -1029,6 +1352,7 @@ async def phone_turn(request: Request, c: str = "", rec: str = "", silent: str =
     if not call or call.ended:
         _forget_recording(rec_url)
         return _phone_gone()
+    _phone_hop(call)
     base = _phone_base(request)
     digits = (f.get("Digits") or "").strip()
     if digits == "hangup":
@@ -1052,6 +1376,8 @@ async def phone_turn(request: Request, c: str = "", rec: str = "", silent: str =
             if text:
                 kw.update(stt_lang=stt_lang, stt_prob=prob)
             else:
+                # (a failed transcription counts as "not understood": a number is then asked on the keypad first,
+                # which needs no speech-to-text at all)
                 kw["event"] = "unclear" if failed else "no_speech"
         else:
             _forget_recording(rec_url)
@@ -1081,6 +1407,7 @@ async def phone_turn(request: Request, c: str = "", rec: str = "", silent: str =
 
 
 @app.post("/phone/status")
+@app.post("/phone/status/", include_in_schema=False)
 async def phone_status(request: Request):
     """Twilio's status callback: the call ended, or a call the app placed was not picked up. Closing our side
     saves the transcript, as hanging up does on the web."""
@@ -1374,6 +1701,24 @@ def clean_settings(body: dict) -> dict:
             if not isinstance(v, dict):
                 raise HTTPException(400, f"{k}: must have a name and a phone")
             out[k] = {"name": _text(f"{k} name", v.get("name"), 80), "phone": _text(f"{k} phone", v.get("phone"), 40)}
+    if "helper" in body:  # v1.6.0: said at the end of a call: who has the printed papers, where, when
+        v = body["helper"]
+        if not isinstance(v, dict):
+            raise HTTPException(400, "helper: must have a name, a place and hours")
+        out["helper"] = {"name": _text("helper name", v.get("name"), 60), "place": _text("helper place", v.get("place"), 80),
+                         "hours": _text("helper hours", v.get("hours"), 60)}
+    if "greet_returning" in body:  # v1.6.0: the demo switch for greeting a returning caller by name
+        if body["greet_returning"] not in ("phone", "all", "off"):
+            raise HTTPException(400, "greet_returning: must be phone, all or off")
+        out["greet_returning"] = body["greet_returning"]
+    if "grievance_day" in body:  # v1.6.0: Sch. I para 28(a): the weekly grievance day, 0 = Monday
+        v = body["grievance_day"]
+        if v in (None, ""):
+            out["grievance_day"] = None
+        elif isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= 6:
+            raise HTTPException(400, "grievance_day: must be a weekday from 0 (Monday) to 6 (Sunday), or empty")
+        else:
+            out["grievance_day"] = v
     if "wage_rates" in body:
         wr = body["wage_rates"]
         if not isinstance(wr, dict):

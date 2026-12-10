@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#1C2340">
   <title>काम की रसीद · Kaam Ki Rasid</title>
   <link rel="icon" href="img/stamp.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="css/app.css?v=1.4.0">
+  <link rel="stylesheet" href="css/app.css?v=1.6.1">
 </head>
 <body>
   <!-- Icons: one sprite, used as <svg class="ic"><use href="#i-name"/></svg> -->
@@ -194,6 +194,7 @@
                   <div id="lang-menu" role="menu" aria-label="Call language" hidden></div>
                   <button class="chip chip-ghost" id="sub-chip" type="button" aria-label="Subtitles">Aa</button>
                   <button class="chip chip-ghost" id="keypad-chip" type="button" aria-label="Phone keypad" aria-expanded="false" aria-controls="keypad"><svg class="ic" aria-hidden="true"><use href="#i-keypad"/></svg></button>
+                  <button class="chip chip-ghost" id="hold-chip" type="button" aria-pressed="false" title="Stop listening while you talk to the room (key: H)">⏸ Hold (H)</button>
                 </div>
               </div>
 
@@ -319,6 +320,8 @@
                 <select class="input" id="s-state"><option>Bihar</option><option>Jharkhand</option><option>Odisha</option><option>Andhra Pradesh</option><option>Telangana</option><option>Karnataka</option></select>
                 <label class="field-label" for="s-helpline">Helpline in SMS</label>
                 <input class="input mono" id="s-helpline">
+                <label class="field-label" for="s-greet">Caller who already has a receipt <span class="tag">name check first, status only</span></label>
+                <select class="input" id="s-greet"><option value="phone">Greet by name on the phone line</option><option value="all">Also on this call screen (demo: uses the caller ID above the call)</option><option value="off">Never: every call starts fresh</option></select>
               </fieldset>
               <fieldset>
                 <legend>Who to call for help</legend>
@@ -326,6 +329,19 @@
                 <input class="input" id="s-union-name"><input class="input mono" id="s-union-phone" aria-label="Union phone">
                 <label class="field-label" for="s-block-name">Block office</label>
                 <input class="input" id="s-block-name"><input class="input mono" id="s-block-phone" aria-label="Block office phone">
+              </fieldset>
+              <fieldset>
+                <legend>Printed papers and grievance day <span class="tag">said at the end of a call</span></legend>
+                <label class="field-label" for="s-helper-name">Helper who hands over the printed papers</label>
+                <input class="input" id="s-helper-name" maxlength="60" placeholder="e.g. Sunita didi">
+                <label class="field-label" for="s-helper-place">Where</label>
+                <input class="input" id="s-helper-place" maxlength="80" placeholder="e.g. panchayat bhavan">
+                <label class="field-label" for="s-helper-hours">When</label>
+                <input class="input" id="s-helper-hours" maxlength="60" placeholder="e.g. 10 to 1 every day">
+                <label class="field-label" for="s-grievance-day">Weekly grievance day <span class="tag">Sch. I para 28(a)</span></label>
+                <select class="input" id="s-grievance-day"><option value="">Not set</option><option value="0">Monday</option><option value="1">Tuesday</option><option value="2">Wednesday</option><option value="3">Thursday</option><option value="4">Friday</option><option value="5">Saturday</option><option value="6">Sunday</option></select>
+                <p class="muted small">Leave the helper's name or place empty and the call says nothing about it. The words are said as
+                  typed, so type them in the language the calls use.</p>
               </fieldset>
               <fieldset>
                 <legend>Receipt check (QR code)</legend>
@@ -379,6 +395,6 @@
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-  <script type="module" src="js/app.js?v=1.4.0"></script>
+  <script type="module" src="js/app.js?v=1.6.1"></script>
 </body>
 </html>

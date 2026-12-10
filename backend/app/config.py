@@ -10,6 +10,15 @@ def _env(name: str, default: str = "") -> str:
     return (os.getenv(name) or default).strip()
 
 
+def _num(name: str, default: float) -> float:
+    """A number from the environment; a typo falls back to the default instead of stopping the app."""
+    try:
+        v = float(_env(name) or default)
+    except ValueError:
+        return default
+    return v if v > 0 else default
+
+
 DATA_DIR = Path(_env("DATA_DIR", str(Path(__file__).resolve().parents[2] / "data"))).resolve()
 FRONTEND_DIR = Path(_env("FRONTEND_DIR", str(Path(__file__).resolve().parents[2] / "frontend"))).resolve()
 TIMEZONE = _env("TIMEZONE", "Asia/Kolkata")
@@ -24,16 +33,20 @@ SARVAM_STT_MODE = _env("SARVAM_STT_MODE", "transcribe")
 SARVAM_TTS_MODEL = _env("SARVAM_TTS_MODEL", "bulbul:v3")
 SARVAM_TTS_SPEAKER = _env("SARVAM_TTS_SPEAKER", "priya")
 SARVAM_LLM_MODEL = _env("SARVAM_LLM_MODEL", "sarvam-105b")
+# v1.5.0: Sarvam speech never holds a call up. Past this many seconds the browser uses its own voice / recogniser
+# (one slow answer on stage used to mean 25 s of silence).
+SARVAM_TIMEOUT_SECONDS = _num("SARVAM_TIMEOUT_SECONDS", 6)
 
 # Any OpenAI-compatible chat API (optional) for field extraction.
 LLM_PROVIDER = _env("LLM_PROVIDER", "auto").lower()   # auto | sarvam | openai | none
 LLM_API_KEY = _env("LLM_API_KEY")
 LLM_BASE_URL = _env("LLM_BASE_URL", "https://api.openai.com/v1")
 LLM_MODEL = _env("LLM_MODEL")
-LLM_TIMEOUT_SECONDS = float(_env("LLM_TIMEOUT_SECONDS", "8") or 8)
+LLM_TIMEOUT_SECONDS = _num("LLM_TIMEOUT_SECONDS", 8)  # the whole LLM answer, retries included (web app)
 
 # Optional helper PIN. When set, the web app (dashboard, call screen, files, settings) asks for it
-# before showing anything. Left empty, the app is open, as in the round-2 prototype.
+# before showing anything. Left empty (v1.5.0), only this computer and the local network can use it: a visitor
+# who comes through a tunnel or proxy gets a locked page. Receipt check pages and the phone line stay open.
 HELPER_PIN = _env("HELPER_PIN")
 
 SEED_SAMPLE_DATA = _env("SEED_SAMPLE_DATA", "false").lower() in ("1", "true", "yes")
@@ -57,6 +70,16 @@ PHONE_RECORD = _env("PHONE_RECORD", "true").lower() in ("1", "true", "yes")  # r
 # Languages offered on the phone line, in menu order ("press 1 for Hindi, 2 for Odia ..."). Odia is offered only
 # when Sarvam and the account SID are set (it needs a recording); a language left out is never offered.
 PHONE_LANGUAGES = [x.strip() for x in _env("PHONE_LANGUAGES", "hi,od,te,kn").split(",") if x.strip()]
+# v1.5.0: Twilio waits 5 s for each step of a trial call (15 s on a paid account), so on the phone the LLM gets
+# 2 s and Sarvam's voice 2.5 s; past that the rules / Twilio's own voice carry on.
+PHONE_LLM_TIMEOUT_SECONDS = _num("PHONE_LLM_TIMEOUT_SECONDS", 2)
+PHONE_SARVAM_TIMEOUT_SECONDS = _num("PHONE_SARVAM_TIMEOUT_SECONDS", 2.5)
+# Is the Twilio account a free trial? auto: asked from Twilio's API at start-up (until known, treated as a trial).
+# A trial call is cut off by Twilio at its 10th step and can't <Record>, so the call ends politely by step
+# PHONE_MAX_STEPS with its receipt number read out, and Odia (which needs <Record>) is not offered.
+PHONE_TRIAL = _env("PHONE_TRIAL", "auto").lower()   # auto | true | false
+PHONE_TRIAL_KEY_SHA256 = _env("PHONE_TRIAL_KEY_SHA256")  # optional independent credential for the trial console
+PHONE_MAX_STEPS = int(_num("PHONE_MAX_STEPS", 8))
 
 
 def llm_provider() -> str | None:

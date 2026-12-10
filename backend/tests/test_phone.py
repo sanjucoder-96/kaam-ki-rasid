@@ -2,9 +2,11 @@
 
 No Twilio account is needed: the REST calls (dial, recordings) are replaced by fakes, and Sarvam by stand-ins."""
 import time
+import hashlib
+import secrets
 import xml.etree.ElementTree as ET
 from datetime import timedelta
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urljoin, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
@@ -36,6 +38,7 @@ def line(monkeypatch):
     monkeypatch.setattr(config, "PHONE_TTS", "twilio")
     monkeypatch.setattr(speech, "enabled", lambda: False)  # no Sarvam (so no Odia), unless a test turns it on
     monkeypatch.setattr(config, "PHONE_LANGUAGES", ["hi"])  # a Hindi-only line, no menu, unless a test sets more
+    monkeypatch.setattr(config, "PHONE_TRIAL", "false")  # a paid account (no step limit, Odia allowed) unless a test says
     rest: list = []  # what the app asked Twilio's REST API to do
     monkeypatch.setattr(phone, "start_recording", lambda call_sid, cb: rest.append(("record", call_sid, cb)))
     monkeypatch.setattr(phone, "delete_recording", lambda url: rest.append(("delete", url)))
@@ -46,18 +49,19 @@ def line(monkeypatch):
 
     monkeypatch.setattr(phone, "dial", dial)
     monkeypatch.setattr(main, "_dials", [])
-    main.store.put_settings({"public_url": BASE})
+    # every test call comes from the same number: a fresh call each time, unless a test greets a returning caller
+    main.store.put_settings({"public_url": BASE, "greet_returning": "off"})
     with TestClient(main.app) as c:
         c.rest = rest
         yield c
-    main.store.put_settings({"public_url": ""})
+    main.store.put_settings({"public_url": "", "greet_returning": "phone"})
 
 
 def signed(c, path: str, params: dict, base: str = BASE, token: str = TOKEN, **kw):
     """POST a webhook the way Twilio does: form-encoded, signed over the full URL it requested."""
     pairs = list(params.items())
     headers = {"Content-Type": "application/x-www-form-urlencoded",
-               "X-Twilio-Signature": phone.signature(token, base + path, pairs)}
+               "X-Twilio-Signature": phone.signature(token, urljoin(base, path), pairs)}
     headers.update(kw.pop("headers", {}))
     return c.post(path, content=urlencode(pairs), headers=headers, **kw)
 
@@ -207,6 +211,196 @@ def test_the_host_the_tunnel_passes_on_is_enough(line):
     assert twiml(r).find("Gather") is not None
 
 
+# ------------------------------------------------------------------ 1.4.1: Twilio's URL behind any tunnel or proxy
+TUNNEL = "https://quiet-river-demo-tent.trycloudflare.com"
+STALE = "https://old-yesterday-tunnel-name.trycloudflare.com"  # yesterday's quick tunnel, still in Settings
+
+
+def twilio_fields(n: int) -> dict:
+    """Every field Twilio posts for an incoming call from an Indian mobile to a US trial number (made-up values),
+    empty ones included: they are signed too."""
+    return {"AccountSid": SID, "ApiVersion": "2010-04-01", "CallSid": sid(n), "CallStatus": "ringing",
+            "CallToken": '{"parentCallInfoToken":"eyJhbGciOiJFUzI1NiJ9.e30.c2ln","identityHeaderTokens":[]}',
+            "Called": NUMBER, "CalledCity": "SAN FRANCISCO", "CalledCountry": "US", "CalledState": "CA",
+            "CalledZip": "94105", "Caller": WORKER, "CallerCity": "", "CallerCountry": "IN", "CallerState": "",
+            "CallerZip": "", "Direction": "inbound", "From": WORKER, "FromCity": "", "FromCountry": "IN",
+            "FromState": "", "FromZip": "", "To": NUMBER, "ToCity": "SAN FRANCISCO", "ToCountry": "US",
+            "ToState": "CA", "ToZip": "94105"}
+
+
+def twilio_post(c, voice_url: str, params: dict, headers: dict, token: str = TOKEN):
+    """POST what Twilio sends for `voice_url` (the URL saved for the number), as it reaches the app after a proxy."""
+    u = urlsplit(voice_url)
+    h = {"Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+         "X-Twilio-Signature": phone.signature(token, voice_url, list(params.items())), **headers}
+    return c.post(u.path + (f"?{u.query}" if u.query else ""), content=urlencode(params), headers=h)
+
+
+CLOUDFLARE = {"Host": TUNNEL[8:], "X-Forwarded-Proto": "https", "CF-Visitor": '{"scheme":"https"}'}
+
+
+@pytest.mark.parametrize("voice_url,headers,settings,env", [
+    # V4 got these right already
+    (TUNNEL + "/phone/voice?lang=hi", CLOUDFLARE, "", ""),
+    (TUNNEL + "/phone/voice?lang=hi", CLOUDFLARE, STALE, TUNNEL),
+    (TUNNEL + ":443/phone/voice?lang=hi", CLOUDFLARE, "", ""),
+    # V4 answered 403 to these
+    (TUNNEL + "/phone/voice?lang=hi", {"Host": TUNNEL[8:]}, STALE, TUNNEL),  # no X-Forwarded-Proto reached the app
+    (TUNNEL + "/phone/voice?lang=hi", {**CLOUDFLARE, "Host": "localhost:8080"}, STALE, TUNNEL),  # Host rewritten
+    (TUNNEL + "/phone/voice?lang=hi", {**CLOUDFLARE, "Host": "localhost:8080", "X-Forwarded-Host": TUNNEL[8:]}, "", ""),
+    ("http://" + TUNNEL[8:] + "/phone/voice?lang=hi", CLOUDFLARE, "", ""),  # saved as http://, arrived as https
+])
+def test_twilio_reaches_the_app_through_any_tunnel_or_proxy(line, monkeypatch, voice_url, headers, settings, env):
+    monkeypatch.setattr(config, "PHONE_LANGUAGES", ["hi", "te", "kn"])
+    monkeypatch.setattr(config, "PUBLIC_URL", env)
+    main.store.put_settings({"public_url": settings})
+    fields = twilio_fields(70)
+    root = twiml(twilio_post(line, voice_url, fields, headers))
+    assert root.find("Gather").get("language") == "hi-IN"  # ?lang=hi: straight to the consent question
+    action = root.find("Gather").attrib["action"]
+    target, origin = urlsplit(action), urlsplit(voice_url)
+    assert (target.scheme, target.hostname, target.path) == (origin.scheme, origin.hostname, "/phone/turn")
+    next_prompt = twiml(twilio_post(line, action, {**fields, "Digits": "1"}, headers))
+    assert "जॉब कार्ड" in spoken(next_prompt)
+
+
+def test_a_voice_url_saved_with_a_slash_at_the_end(line):
+    """V4: 405 from the web app's static files, so Twilio said 'an application error has occurred'."""
+    main.store.put_settings({"public_url": ""})
+    p = twilio_fields(71)
+    root = twiml(twilio_post(line, TUNNEL + "/phone/voice/?lang=hi", p, CLOUDFLARE))
+    assert root.find("Gather").get("action").startswith(TUNNEL + "/phone/turn?c=")
+    done = {"AccountSid": SID, "CallSid": p["CallSid"], "CallStatus": "completed"}
+    assert twilio_post(line, TUNNEL + "/phone/status/", done, CLOUDFLARE).status_code == 204
+
+
+def test_trial_console_without_signature_can_only_drive_its_own_gathers(line, monkeypatch, caplog):
+    key = secrets.token_urlsafe(32)
+    monkeypatch.setattr(config, "PHONE_TRIAL", "true")
+    monkeypatch.setattr(config, "PUBLIC_URL", TUNNEL)
+    monkeypatch.setattr(config, "PHONE_TRIAL_KEY_SHA256", hashlib.sha256(key.encode()).hexdigest())
+    monkeypatch.setattr(config, "PHONE_RECORD", False)
+    monkeypatch.setattr(config, "PHONE_LANGUAGES", ["hi", "te"])
+    p = Phone(line, 78)
+    entry = "/phone/voice?trial_key=" + key
+    fields = p.base(CallStatus="ringing")
+    assert line.post("/phone/voice", data=fields).status_code == 403
+    assert line.post(entry, data={**fields, "AccountSid": "another"}).status_code == 403
+    assert line.post(entry, data=fields, headers={"X-Twilio-Signature": "invalid"}).status_code == 403
+    menu = twiml(line.post(entry, data=fields)).find("Gather").attrib["action"]
+    assert menu.startswith(TUNNEL + "/phone/lang?") and key not in menu
+    consent = twiml(line.post(menu, data=p.base(Digits="1"))).find("Gather").attrib["action"]
+    assert consent.startswith(TUNNEL + "/phone/turn?") and key not in consent
+    assert line.post(menu.replace("/lang?", "/turn?"), data=p.base(Digits="1")).status_code == 403
+    assert line.post(consent, data=p.base(Digits="1", CallSid=sid(79))).status_code == 403
+    assert line.post(consent + "&rec=1", data=p.base(Digits="1")).status_code == 403
+    assert line.post(consent.replace("/turn?", "/recording?"), data=p.base()).status_code == 403
+    assert "जॉब कार्ड" in spoken(twiml(line.post(consent, data=p.base(Digits="1"))))
+    main._phone_meta[p.call.id]["started"] -= 601
+    assert line.post(consent, data=p.base(Digits="1")).status_code == 403
+    monkeypatch.setattr(config, "PHONE_TRIAL", "false")
+    assert line.post(entry, data=fields).status_code == 403
+    assert key not in caplog.text and consent.split("ticket=")[1] not in caplog.text
+
+
+def test_sarvam_voice_files_are_on_the_address_twilio_called(line, monkeypatch):
+    """V4 built <Play> URLs from the public address in Settings: yesterday's tunnel, which Twilio can't reach."""
+    async def synthesize(text, lang, timeout=None):
+        return b"RIFF-audio"
+
+    monkeypatch.setattr(speech, "enabled", lambda: True)
+    monkeypatch.setattr(speech, "synthesize", synthesize)
+    monkeypatch.setattr(config, "PHONE_TTS", "sarvam")
+    main.store.put_settings({"public_url": STALE})
+    root = twiml(twilio_post(line, TUNNEL + "/phone/voice?lang=hi", twilio_fields(72), CLOUDFLARE))
+    plays = [e.text for e in root.iter("Play")]
+    assert plays and all(u.startswith(TUNNEL + "/phone/audio/") for u in plays)
+    assert line.get(plays[0][len(TUNNEL):]).content == b"RIFF-audio"
+
+
+def test_a_refused_webhook_says_what_was_checked_and_nothing_secret(line, caplog):
+    main.store.put_settings({"public_url": ""})
+    p = twilio_fields(73)
+    secondary = "fedcba9876543210fedcba9876543210"  # a secondary token: Twilio never signs with it
+    with caplog.at_level("WARNING", logger="kkr"):
+        r = twilio_post(line, TUNNEL + "/phone/voice?lang=hi", p, CLOUDFLARE, token=secondary)
+    assert r.status_code == 403
+    text = caplog.text
+    assert "signature header present: yes" in text and "shared-key header present: no" in text
+    assert TUNNEL + "/phone/voice?lang=hi" in text and "http://" + TUNNEL[8:] + "/phone/voice?lang=hi" in text
+    assert "form fields (26): AccountSid, ApiVersion, CallSid" in text and "PRIMARY Auth Token" in text
+    sig = phone.signature(secondary, TUNNEL + "/phone/voice?lang=hi", list(p.items()))
+    for secret in (TOKEN, secondary, sig, WORKER, WORKER[3:], NUMBER, p["CallSid"], "SAN FRANCISCO", "94105"):
+        assert secret not in text
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="kkr"):
+        assert line.post("/phone/voice", data={"CallSid": sid(74)}).status_code == 403
+    assert "signature header present: NO" in caplog.text and "cannot be authenticated by signature" in caplog.text
+
+
+def test_a_junk_signature_header_is_a_403_not_a_crash(line):
+    r = line.post("/phone/voice", content=b"CallSid=CA1",
+                  headers={"Content-Type": "application/x-www-form-urlencoded", "X-Twilio-Signature": b"\xe9t\xe9"})
+    assert r.status_code == 403
+
+
+def test_the_tokens_shape_is_checked_without_saying_it():
+    assert phone.token_problem("0123456789abcdef0123456789ABCDEF") is None
+    assert phone.token_problem("") is None  # the line is off
+    for bad in ("any-test-token", "Xy7" * 10 + "Q1", '"0123456789abcdef0123456789abcdef"',
+                "0123456789abcdef 0123456789abcdef"):
+        why = phone.token_problem(bad)
+        assert why and bad not in why
+
+
+def _check_tool():
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("twilio_check", Path(__file__).parents[1] / "tools" / "twilio_check.py")
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    tool.problems.clear()
+    return tool
+
+
+def test_the_check_tool_signs_like_twilio():
+    tool = _check_tool()
+    doc = [("CallSid", "CA1234567890ABCDE"), ("Caller", "+12349013030"), ("Digits", "1234"),
+           ("From", "+12349013030"), ("To", "+18005551212")]
+    assert tool.signature("12345", "https://mycompany.com/myapp.php?foo=1&bar=2", doc) == "0/KCTR6DLpKmkAf8muzZqo1nDgQ="
+    f = list(twilio_fields(75).items())
+    assert tool.signature(TOKEN, TUNNEL + "/phone/voice?lang=hi", f) == phone.signature(TOKEN, TUNNEL + "/phone/voice?lang=hi", f)
+
+
+def test_the_check_tool_flags_voice_urls_the_app_cant_answer():
+    tool = _check_tool()
+    assert tool.check_voice_url(TUNNEL + "/phone/voice?lang=hi", "POST") and not tool.problems
+    for url, method in ((TUNNEL + "/phone/voice", "GET"), (TUNNEL + "/voice", "POST"), ("", "POST"),
+                        ("https://handler.twilio.com/twiml/EH123", "POST"), ("http://localhost:8080/phone/voice", "POST")):
+        tool.problems.clear()
+        assert not tool.check_voice_url(url, method) and tool.problems, url
+
+
+def test_the_check_tool_against_the_app(line, monkeypatch):
+    """The tool's signed rehearsal, routed into the app as Cloudflare would deliver it: passes with the right token,
+    and says so plainly with a wrong one."""
+    from urllib.parse import urlsplit
+    tool = _check_tool()
+    main.store.put_settings({"public_url": STALE})
+
+    def http(method, url, data=None, headers=None, timeout=20):
+        u = urlsplit(url)
+        r = line.request(method, u.path + (f"?{u.query}" if u.query else ""), content=data,
+                         headers={**(headers or {}), "Host": u.netloc, "X-Forwarded-Proto": u.scheme})
+        return r.status_code, dict(r.headers), r.content, 0.2
+
+    monkeypatch.setattr(tool, "http", http)
+    tool.rehearse(TUNNEL + "/phone/voice?lang=hi", TOKEN, NUMBER, None, token_is_console=True)
+    assert not tool.problems
+    tool.rehearse(TUNNEL + "/phone/voice?lang=hi", "fedcba9876543210fedcba9876543210", NUMBER, None, True)
+    assert len(tool.problems) == 1 and "403 bad signature" in tool.problems[0]
+
+
 def test_a_huge_webhook_body_is_refused(line):
     r = line.post("/phone/voice", content=b"a=" + b"x" * 70000,
                   headers={"Content-Type": "application/x-www-form-urlencoded", "X-Twilio-Signature": "x"})
@@ -219,7 +413,7 @@ def test_a_hindi_call_by_voice_makes_a_sealed_receipt(line):
     root = p.ring()
     g = root.find("Gather")
     assert g.get("input") == "dtmf speech" and g.get("language") == "hi-IN" and g.get("numDigits") == "1"
-    assert g.get("actionOnEmptyResult") == "true" and g.get("action") == f"/phone/turn?c={p.call.id}"
+    assert g.get("actionOnEmptyResult") == "true" and g.get("action") == f"{BASE}/phone/turn?c={p.call.id}"
     assert g.find("Say").get("voice") == config.PHONE_VOICE
     assert "रिकॉर्ड" in spoken(root) and "एक" in spoken(root)  # the consent question, then "press 1 for yes"
     assert not line.rest  # nothing is recorded before the caller says yes
@@ -543,10 +737,10 @@ def test_not_picked_up(line):
 def sarvam(line, monkeypatch):
     heard: list = []  # what Sarvam will "hear" next; an exception means its speech-to-text failed
 
-    async def synthesize(text, lang):
+    async def synthesize(text, lang, timeout=None):
         return f"RIFF-{lang}-{len(text)}".encode()
 
-    async def transcribe(audio, filename, content_type, lang):
+    async def transcribe(audio, filename, content_type, lang, timeout=None):
         x = heard.pop(0)
         if isinstance(x, Exception):
             raise x
@@ -573,7 +767,7 @@ def test_an_odia_call_through_sarvam(sarvam):
     p = Phone(sarvam, 51, frm="+919876500051")
     root = p.ring()
     menu = root.find("Gather")
-    assert menu.get("action") == f"/phone/lang?c={p.call.id}" and menu.get("numDigits") == "1"
+    assert menu.get("action") == f"{BASE}/phone/lang?c={p.call.id}" and menu.get("numDigits") == "1"
     assert menu.find("Say") is not None and menu.find("Play") is not None  # Hindi by Twilio, Odia by Sarvam
     p.post(menu.get("action"), Digits="2")
     assert p.call.lang == "od"
@@ -599,6 +793,8 @@ def test_an_odia_call_through_sarvam(sarvam):
     g = p.root.find("Gather")
     assert g is not None and g.get("input") == "dtmf" and p.root.find("Record") is not None
     d = main.now().date() + timedelta(days=2)
+    if (d.month, d.day) >= (12, 10):  # inside the sample Odisha pause (10-31 Dec), "yes" would move the start to 1 Jan
+        d = d.replace(year=d.year + 1, month=1, day=5)
     p.press(f"{d.day:02d}{d.month:02d}")
     assert p.call.state in ("READBACK", "PAUSE_OFFER"), p.call.state
     while p.call.state in ("READBACK", "PAUSE_OFFER"):
@@ -637,7 +833,7 @@ def test_odia_needs_sarvam_and_the_account_sid(line, monkeypatch):
     monkeypatch.setattr(config, "TWILIO_ACCOUNT_SID", "")
     assert not phone.odia_ok()  # the answers are fetched from Twilio with the account's credentials
     p = Phone(line, 55)
-    assert p.ring().find("Gather").get("action").startswith("/phone/turn")  # straight to Hindi, no menu
+    assert p.ring().find("Gather").get("action").startswith(BASE + "/phone/turn")  # straight to Hindi, no menu
 
 
 def test_listen_twiml():
@@ -655,7 +851,7 @@ def test_hindi_by_sarvam_voice_when_asked(line, monkeypatch):
     monkeypatch.setattr(config, "PHONE_TTS", "sarvam")
     monkeypatch.setattr(speech, "enabled", lambda: True)
 
-    async def synthesize(text, lang):
+    async def synthesize(text, lang, timeout=None):
         raise speech.SpeechError("down")
 
     monkeypatch.setattr(speech, "synthesize", synthesize)
@@ -699,7 +895,7 @@ def test_the_web_call_screen_takes_the_same_keypad(line):
     assert line.post(f"/api/calls/{cid}/turn", json={"keys": "12a"}).status_code == 422
 
 
-def test_a_phone_caller_is_told_to_note_the_receipt_number(line):
+def test_a_phone_caller_hears_the_receipt_number_twice(line):
     p = Phone(line, 61, frm="+919876500061")
     p.ring()
     p.say("हाँ")
@@ -709,7 +905,10 @@ def test_a_phone_caller_is_told_to_note_the_receipt_number(line):
     if p.call.state == "PAUSE_OFFER":
         p.press("1")
     said = spoken(p.root)
-    assert "यह नंबर लिख लीजिए" in said and "यह आवेदन पंचायत में दें" not in said
+    rid = p.call.request_id
+    # v1.5.0: many callers can't write, so the number is read out twice instead of "write it down"
+    assert "लिख लीजिए" not in said and "यह आवेदन पंचायत में दें" not in said
+    assert "एक बार फिर" in said and said.count(main.P.receipt_slot(rid)["hi_speak"]) == 2
 
 
 def test_key_presses_show_as_keys_in_the_transcript(line):
@@ -745,7 +944,7 @@ def test_a_line_with_three_languages_asks_which_one_first(line, monkeypatch):
     monkeypatch.setattr(config, "PHONE_LANGUAGES", ["hi", "te", "kn"])  # no Sarvam here, so no Odia
     p = Phone(line, 81, frm="+919876500081")
     g = p.ring().find("Gather")
-    assert g.get("input") == "dtmf" and g.get("numDigits") == "1" and g.get("action") == f"/phone/lang?c={p.call.id}"
+    assert g.get("input") == "dtmf" and g.get("numDigits") == "1" and g.get("action") == f"{BASE}/phone/lang?c={p.call.id}"
     says = g.findall("Say")
     assert [s.get("language") for s in says] == ["hi-IN", "te-IN", "kn-IN"]
     assert [s.get("voice") for s in says] == [config.PHONE_VOICE, config.PHONE_VOICE_TE, config.PHONE_VOICE_KN]
@@ -754,7 +953,7 @@ def test_a_line_with_three_languages_asks_which_one_first(line, monkeypatch):
     p.press("2")
     assert p.call.lang == "te"
     g = p.root.find("Gather")
-    assert g.get("language") == "te-IN" and g.get("action") == f"/phone/turn?c={p.call.id}"
+    assert g.get("language") == "te-IN" and g.get("action") == f"{BASE}/phone/turn?c={p.call.id}"
     assert {s.get("voice") for s in g.iter("Say")} == {config.PHONE_VOICE_TE}
     assert _scripts(spoken(p.root)) == {"te"}  # the consent question, in Telugu only
     p.say("हाँ")  # a Hindi yes on a Telugu call: understood, and the call stays Telugu
@@ -775,11 +974,11 @@ def test_a_number_set_up_for_one_language_skips_the_menu(line, monkeypatch):
     p = Phone(line, 84)
     p.root = twiml(signed(line, "/phone/voice?lang=kn", p.base(CallStatus="ringing")))
     g = p.root.find("Gather")
-    assert p.call.lang == "kn" and g.get("language") == "kn-IN" and g.get("action") == f"/phone/turn?c={p.call.id}"
+    assert p.call.lang == "kn" and g.get("language") == "kn-IN" and g.get("action") == f"{BASE}/phone/turn?c={p.call.id}"
     assert _scripts(spoken(p.root)) == {"kn"}
     q = Phone(line, 85)  # Odia isn't offered here (no Sarvam): the menu, as usual
     q.root = twiml(signed(line, "/phone/voice?lang=od", q.base(CallStatus="ringing")))
-    assert q.root.find("Gather").get("action") == f"/phone/lang?c={q.call.id}"
+    assert q.root.find("Gather").get("action") == f"{BASE}/phone/lang?c={q.call.id}"
 
 
 def test_with_sarvam_the_menu_offers_odia_too(sarvam, monkeypatch):
@@ -817,3 +1016,21 @@ def test_config_says_which_languages_the_phone_line_can_take(line, monkeypatch):
     assert langs == {"hi": True, "od": False, "te": True, "kn": True}
     r = line.post("/api/phone/call", json={"phone": "+91 98765 00088", "lang": "od"})
     assert r.status_code == 400 and "Odia" in r.json()["detail"]
+
+
+# ------------------------------------------------------------------ v1.6.0: a caller who already has a receipt
+def test_a_returning_caller_is_greeted_by_name_on_the_phone(line):
+    rec = phone_receipt(line, 4601, frm="+919812340001")
+    main.store.put_settings({"greet_returning": "phone"})
+    p = Phone(line, 4602, frm="+919812340001")
+    p.ring()
+    name = rec["names"][0]["name"]
+    assert p.call.state == "RETURNING" and p.call.returning == rec["id"]
+    assert rec["id"] not in spoken(p.root)  # nothing about the receipt before the name check
+    p.press("1")  # yes, it's me
+    assert p.call.state == "RETURNING_NEW" and "आपकी रसीद" in spoken(p.root) and "काम मिलने" in spoken(p.root)
+    p.press("1")  # ask again: this yes is the consent
+    assert p.call.state == "REQUEST" and p.call.consent
+    other = Phone(line, 4603, frm="+919812340002")
+    other.ring()
+    assert other.call.state == "CONSENT" and name not in spoken(other.root)

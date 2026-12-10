@@ -14,6 +14,7 @@ from pathlib import Path
 from fpdf import FPDF
 
 from . import prompts as P
+from . import rules
 from .lang import BY_CODE as _MORE
 
 FONT_DIR = Path(__file__).parent / "fonts"
@@ -73,6 +74,18 @@ L = {
         "a_note": "भत्ता नियमों और अधिकारियों के फ़ैसले पर निर्भर है। यह आवेदन भत्ते की गारंटी नहीं है।",
         "a_help": "मदद",
         "a_stamp": "कार्यालय की मोहर और तारीख़",
+        "po_title": "काम की माँग का आवेदन (सीधे कार्यक्रम अधिकारी को)",
+        "po_to": "सेवा में,\nप्रखंड कार्यक्रम पदाधिकारी (कार्यक्रम अधिकारी)",
+        "po_body": "हम नीचे लिखे लोग रोज़गार गारंटी क़ानून के तहत काम की माँग करते हैं। ग्राम पंचायत ने यह आवेदन नहीं लिया या तारीख़ वाली पावती नहीं दी, इसलिए अनुसूची II, पैरा 2(3) के तहत हम इसे सीधे आपको दे रहे हैं। कृपया इसकी तारीख़ वाली पावती दें।",
+        "po_due": "पावती की तारीख़ + 15 दिन, या काम शुरू होने की तारीख़ — जो बाद में हो",
+        "card_held": "{holder} के पास (मज़दूर के अनुसार) — नंबर बाद में जुड़ेगा",  # v1.6.0 item 7
+        "card_held_due": "कार्ड नंबर जुड़ने पर तय होगी, माँग की तारीख़ से गिनकर",  # v1.6.0 item 7
+        "holders": {"head": "मुखिया / सरपंच", "panchayat": "ग्राम पंचायत", "staff": "पंचायत सचिव / रोज़गार सेवक", "other": "मेट / ठेकेदार / कोई और"},  # v1.6.0 item 7
+        "a_amount": "भत्ता, अगर माँगे गए दिनों का काम न मिले (कम से कम, अनुमान)",
+        "a_amount_q": "पहले {q} दिन × {rate} रुपये ÷ 4 = {qa} रुपये",
+        "a_amount_h": "अगले {h} दिन × {rate} रुपये ÷ 2 = {ha} रुपये",
+        "a_amount_total": "कुल: कम से कम {amount} रुपये",
+        "a_amount_note": "धारा 11(2): पहले 30 दिन मज़दूरी दर का कम से कम एक-चौथाई, उसके बाद कम से कम आधा। इस साल पहले मिला भत्ता इसमें नहीं जोड़ा गया है; यूनियन जाँच ले।",
         "v_title": "इस रसीद की जाँच करें",
         "v_how": "फ़ोन के कैमरे से QR कोड स्कैन करें। रसीद बनने के बाद इसमें कुछ भी बदला गया हो, तो जाँच में दिख जाएगा।",
         "v_code": "फ़िंगरप्रिंट",
@@ -112,6 +125,18 @@ L = {
         "a_note": "ଭତ୍ତା ନିୟମ ଓ ଅଧିକାରୀଙ୍କ ନିଷ୍ପତ୍ତି ଉପରେ ନିର୍ଭର କରେ। ଏହି ଆବେଦନ ଭତ୍ତାର ଗ୍ୟାରେଣ୍ଟି ନୁହେଁ।",
         "a_help": "ସାହାଯ୍ୟ",
         "a_stamp": "କାର୍ଯ୍ୟାଳୟ ମୋହର ଓ ତାରିଖ",
+        "po_title": "କାମ ମାଗଣି ଆବେଦନ (ସିଧାସଳଖ କାର୍ଯ୍ୟକ୍ରମ ଅଧିକାରୀଙ୍କୁ)",
+        "po_to": "ପ୍ରତି,\nବ୍ଲକ କାର୍ଯ୍ୟକ୍ରମ ଅଧିକାରୀ",
+        "po_body": "ଆମେ ତଳେ ଲେଖାଥିବା ବ୍ୟକ୍ତିମାନେ ରୋଜଗାର ଗ୍ୟାରେଣ୍ଟି ଆଇନ ଅଧୀନରେ କାମ ମାଗୁଛୁ। ଗ୍ରାମ ପଞ୍ଚାୟତ ଏହି ଆବେଦନ ନେଲେ ନାହିଁ କିମ୍ବା ତାରିଖ ଥିବା ପ୍ରାପ୍ତି ସ୍ୱୀକାର ଦେଲେ ନାହିଁ, ତେଣୁ ଅନୁସୂଚୀ II, ଅନୁଚ୍ଛେଦ 2(3) ଅଧୀନରେ ଆମେ ଏହାକୁ ସିଧାସଳଖ ଆପଣଙ୍କୁ ଦେଉଛୁ। ଦୟାକରି ଏହାର ତାରିଖ ଥିବା ପ୍ରାପ୍ତି ସ୍ୱୀକାର ଦିଅନ୍ତୁ।",
+        "po_due": "ପ୍ରାପ୍ତି ସ୍ୱୀକାର ତାରିଖ + 15 ଦିନ, କିମ୍ବା କାମ ଆରମ୍ଭ ତାରିଖ — ଯାହା ପରେ",
+        "card_held": "{holder} ପାଖରେ (ଶ୍ରମିକଙ୍କ କହିବା ଅନୁସାରେ) — ନମ୍ବର ପରେ ଯୋଡ଼ାଯିବ",  # v1.6.0 item 7
+        "card_held_due": "କାର୍ଡ ନମ୍ବର ଯୋଡ଼ାହେଲେ ସ୍ଥିର ହେବ, ମାଗଣି ତାରିଖରୁ ଗଣି",  # v1.6.0 item 7
+        "holders": {"head": "ସରପଞ୍ଚ", "panchayat": "ଗ୍ରାମ ପଞ୍ଚାୟତ", "staff": "ପଞ୍ଚାୟତ ସଚିବ / ରୋଜଗାର ସେବକ", "other": "ମେଟ / ଠିକାଦାର / ଅନ୍ୟ କେହି"},  # v1.6.0 item 7
+        "a_amount": "ଭତ୍ତା, ମାଗିଥିବା ଦିନର କାମ ନ ମିଳିଲେ (ଅତି କମରେ, ଆନୁମାନିକ)",
+        "a_amount_q": "ପ୍ରଥମ {q} ଦିନ × {rate} ଟଙ୍କା ÷ 4 = {qa} ଟଙ୍କା",
+        "a_amount_h": "ପରବର୍ତ୍ତୀ {h} ଦିନ × {rate} ଟଙ୍କା ÷ 2 = {ha} ଟଙ୍କା",
+        "a_amount_total": "ମୋଟ: ଅତି କମରେ {amount} ଟଙ୍କା",
+        "a_amount_note": "ଧାରା 11(2): ପ୍ରଥମ 30 ଦିନ ମଜୁରି ହାରର ଅତି କମରେ ଏକ-ଚତୁର୍ଥାଂଶ, ତା'ପରେ ଅତି କମରେ ଅଧା। ଏହି ବର୍ଷ ପୂର୍ବରୁ ମିଳିଥିବା ଭତ୍ତା ଏଥିରେ ଯୋଡ଼ାଯାଇନାହିଁ; ସଂଘ ଯାଞ୍ଚ କରନ୍ତୁ।",
         "v_title": "ଏହି ରସିଦ ଯାଞ୍ଚ କରନ୍ତୁ",
         "v_how": "ଫୋନ୍ କ୍ୟାମେରାରେ QR କୋଡ୍ ସ୍କାନ୍ କରନ୍ତୁ। ରସିଦ ତିଆରି ପରେ କିଛି ବଦଳିଥିଲେ, ଯାଞ୍ଚରେ ଜଣାପଡ଼ିବ।",
         "v_code": "ଫିଙ୍ଗରପ୍ରିଣ୍ଟ",
@@ -167,8 +192,8 @@ class _Doc(FPDF):
         label_w = 62
         self.set_xy(x0, y0)
         self.font(10.5, color=MUTED)
-        self.multi_cell(label_w, 6.4, label, new_x="RIGHT", new_y="TOP")
-        y_label_end = self.get_y()
+        self.multi_cell(label_w, 6.4, label, align="L", new_x="LMARGIN", new_y="NEXT")
+        y_label_end = self.get_y()  # v1.6.1: a label on two lines (Telugu, Kannada) no longer runs into the next row
         self.set_xy(x0 + label_w, y0)
         self.font(11.5, bold=True)
         self.multi_cell(self.w - self.r_margin - x0 - label_w, 6.4, value, align="L", new_x="LMARGIN", new_y="NEXT")
@@ -227,13 +252,12 @@ def _state_text(state: str | None, lang: str) -> str:
     return STATES.get(lang, STATE_HI).get(state, state)
 
 
-def _boxes(doc: _Doc, left_label: str, right_label: str, under_right: str | None = None):
+def _boxes(doc: _Doc, left_label: str, right_label: str, under_right: str | None = None, h: float = 46):
     y = doc.get_y() + 4
     x0 = doc.l_margin
     full = doc.w - doc.l_margin - doc.r_margin
     left_w, gap = full * 0.42, 6
     right_w = full - left_w - gap
-    h = 46
     doc.set_draw_color(*INK)
     doc.set_line_width(0.3)
     doc.rect(x0, y, left_w, h * 0.62)
@@ -327,26 +351,35 @@ def _thumbnail(pdf_path: Path, png_path: Path, width_px: int = 720):
 
 
 @_one_at_a_time
-def make_application(rec: dict, out_dir: Path, verify: dict | None = None) -> dict:
-    """`verify`: the receipt's check address and fingerprint (see main._verify_info), printed as a QR code."""
+def make_application(rec: dict, out_dir: Path, verify: dict | None = None, to_po: bool = False) -> dict:
+    """`verify`: the receipt's check address and fingerprint (see main._verify_info), printed as a QR code.
+    `to_po` (v1.6.0): the panchayat refused it, so the same application goes straight to the block's Programme
+    Officer (Sch. II para 2(3)); the 15 days then run from that office's dated receipt."""
     lang = P.norm_lang(rec.get("lang"))
     t = L[lang]
     out_dir.mkdir(parents=True, exist_ok=True)
     doc = _Doc(lang)
     doc.add_page()
     recorded = _dt_text(rec["created_at"], lang)
-    doc.header_band(t["title"], rec["id"], recorded, lang)
+    doc.header_band(t["po_title"] if to_po else t["title"], rec["id"], recorded, lang)
     doc.rule(2.5)
-    doc.para(t["to"], 11)
-    doc.para(t["panchayat"].format(village=rec.get("village") or "—"), 11)
-    doc.para(t["block"], 10.5, color=MUTED)
+    if to_po:
+        doc.para(t["po_to"], 11)
+        doc.para(t["block"], 10.5, color=MUTED)
+    else:
+        doc.para(t["to"], 11)
+        doc.para(t["panchayat"].format(village=rec.get("village") or "—"), 11)
+        doc.para(t["block"], 10.5, color=MUTED)
     doc.ln(2)
-    doc.para(t["body"], 11.5)
+    doc.para(t["po_body"] if to_po else t["body"], 11.5)
     doc.ln(2)
     doc.rule(1)
     start = date.fromisoformat(rec["start_date"]) if rec.get("start_date") else None
-    due = date.fromisoformat(rec["due_date"]) if rec.get("due_date") else None
-    job = rec.get("job_card") or (t["photo"] if rec.get("job_card_photo") else "—")
+    due = rules.effective_due(rec)  # (a card added later: the due date from its sealed line)
+    held = rec.get("incomplete_reason") == "card_held" and not rules.job_card_of(rec)
+    holder = t["holders"].get(rec.get("card_holder") or "panchayat", t["holders"]["panchayat"])
+    job = rules.job_card_of(rec) or (t["card_held"].format(holder=holder) if held else
+                                     (t["photo"] if rec.get("job_card_photo") else "—"))
     doc.row(t["applicants"], _names_text(rec.get("names"), lang))
     doc.row(t["job_card"], job)
     doc.row(t["village"], rec.get("village") or "—")
@@ -355,7 +388,12 @@ def make_application(rec: dict, out_dir: Path, verify: dict | None = None) -> di
     doc.row(t["start"], _date_text(start, lang))
     doc.row(t["days"], f"{rec.get('days') or '—'} {t['days_unit']}")
     doc.row(t["rec_time"], recorded)
-    doc.row(t["due"], _date_text(due, lang), note=t["due_note"])
+    if to_po:
+        doc.row(t["due"], t["po_due"])
+    elif held:
+        doc.row(t["due"], t["card_held_due"])
+    else:
+        doc.row(t["due"], _date_text(due, lang), note=t["due_note"])
     doc.ln(1)
     doc.para(t["proof"].format(rid=rec["id"]), 9.5, color=MUTED, h=5)
     photo = rec.get("job_card_photo")
@@ -365,10 +403,14 @@ def make_application(rec: dict, out_dir: Path, verify: dict | None = None) -> di
             doc.ln(20)
         except Exception:  # noqa: BLE001 - a bad photo must not stop the receipt
             pass
-    _boxes(doc, t["sign"], t["stamp"], t["receiver"])
+    _boxes(doc, t["sign"], t["a_stamp"] if to_po else t["stamp"], t["receiver"])
     if verify:
         _seal_strip(doc, verify, rec["id"])
     _footer(doc, t["footer"], rec["id"])
+    if to_po:
+        pdf_path = out_dir / f"{rec['id']}-aavedan-po.pdf"
+        doc.output(str(pdf_path))
+        return {"po_application_pdf": str(pdf_path)}
     pdf_path = out_dir / f"{rec['id']}-aavedan.pdf"
     png_path = out_dir / f"{rec['id']}-aavedan.png"
     doc.output(str(pdf_path))
@@ -390,13 +432,13 @@ def make_allowance(rec: dict, out_dir: Path, settings: dict, verify: dict | None
     doc.para(t["block"], 10.5, color=MUTED)
     doc.ln(2)
     created = datetime.fromisoformat(rec["created_at"]).date()
-    due = date.fromisoformat(rec["due_date"])
+    due = rules.effective_due(rec) or date.fromisoformat(rec["due_date"])  # v1.6.0: from the stamp date if entered
     start = date.fromisoformat(rec["start_date"])
     doc.para(t["a_body"].format(recorded=_date_text(created, lang), due=_date_text(due, lang), rid=rec["id"]), 11.5)
     doc.ln(2)
     doc.rule(1)
     doc.row(t["applicants"], _names_text(rec.get("names"), lang))
-    doc.row(t["job_card"], rec.get("job_card") or (t["photo"] if rec.get("job_card_photo") else "—"))
+    doc.row(t["job_card"], rules.job_card_of(rec) or (t["photo"] if rec.get("job_card_photo") else "—"))
     doc.row(t["village"], rec.get("village") or "—")
     doc.row(t["phone"], rec.get("phone") or "—")
     doc.row(t["start"], _date_text(start, lang))
@@ -406,6 +448,14 @@ def make_allowance(rec: dict, out_dir: Path, settings: dict, verify: dict | None
     if no_calls:
         doc.row(t["a_check"], "\n".join(t["a_check_val"].format(t=_dt_text(c["t"], lang)) +
                                         (t["demo_tag"] if c.get("demo_date") else "") for c in no_calls))
+    est = rules.allowance_estimate(rec, settings)
+    if est:  # v1.6.0: the working, so the union can check the floor the call said out loud
+        money = lambda x: f"{x:,.2f}".rstrip("0").rstrip(".") if x % 1 else f"{int(x):,}"  # noqa: E731
+        lines = [t["a_amount_q"].format(q=est["quarter_days"], rate=money(est["rate"]), qa=money(est["quarter"]))]
+        if est["half_days"]:
+            lines.append(t["a_amount_h"].format(h=est["half_days"], rate=money(est["rate"]), ha=money(est["half"])))
+        lines.append(t["a_amount_total"].format(amount=money(est["amount"])))
+        doc.row(t["a_amount"], "\n".join(lines), note=t["a_amount_note"])
     union = settings.get("union", {})
     block = settings.get("block_office", {})
     doc.row(t["a_help"], f"{union.get('name', '')}: {union.get('phone', '')}\n{block.get('name', '')}: "
@@ -414,7 +464,7 @@ def make_allowance(rec: dict, out_dir: Path, settings: dict, verify: dict | None
     doc.set_fill_color(254, 243, 199)
     doc.font(9.5, color=(120, 53, 15))
     doc.multi_cell(0, 5.4, t["a_note"], fill=True, new_x="LMARGIN", new_y="NEXT", padding=2)
-    _boxes(doc, t["sign"], t["a_stamp"])
+    _boxes(doc, t["sign"], t["a_stamp"], h=34 if est else 46)  # v1.6.0: room for the QR code under the working
     if verify and doc.get_y() + 3 + SEAL_H <= doc.h - 18:
         _seal_strip(doc, verify, rec["id"], title=t["v_of"].format(rid=rec["id"]), title_en="Check the original receipt")
     _footer(doc, t["footer"], rec["id"])

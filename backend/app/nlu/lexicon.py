@@ -549,3 +549,120 @@ for _f, _words in (("names", NAME_WORDS | set(RELATIONS)), ("job_card", JOB_CARD
                    ("village", VILLAGE_WORDS), ("start_date", DATE_WORDS | set(MONTHS) | set(WEEKDAYS)),
                    ("days", DAY_UNIT_WORDS)):
     FIELD_MENTIONS[_f] |= _words
+
+# ---------------------------------------------------------------- v1.5.0: confusion, "say again", mixed answers
+# "I didn't understand" / "I don't know" are never a "no": the question is asked again in simpler words, and a
+# second time hands the caller to a helper. Whole phrases only, so "नहीं, समझ गया" (no, I understood) stays a no.
+CONFUSED_PHRASES = [tuple(key(w) for w in p) for p in [
+    ("समझ", "नहीं"), ("समझ", "नही"), ("समझ", "में", "नहीं"), ("समझ", "मे", "नहीं"), ("नहीं", "समझा"),
+    ("नहीं", "समझी"), ("नहीं", "समझे"), ("नही", "समझा"), ("नही", "समझी"), ("समझा", "नहीं"), ("समझी", "नहीं"),
+    ("समझे", "नहीं"), ("पता", "नहीं"), ("पता", "नही"), ("नहीं", "पता"), ("नही", "पता"), ("मालूम", "नहीं"),
+    ("नहीं", "मालूम"), ("क्या", "मतलब"), ("मतलब", "क्या"), ("बुझाइल", "ना"), ("ना", "बुझाइल"), ("ना", "बुझनी"),
+    ("ना", "बुझाता"), ("पता", "ना"), ("ना", "पता"), ("बुझा", "ना"),
+    ("samajh", "nahi"), ("samajh", "nahin"), ("samajh", "nai"), ("samjh", "nahi"), ("samaj", "nahi"),
+    ("samajh", "me", "nahi"), ("samajh", "mein", "nahi"), ("nahi", "samjha"), ("nahi", "samjhi"),
+    ("nahi", "samjhe"), ("samjha", "nahi"), ("samjhi", "nahi"), ("samjhe", "nahi"), ("pata", "nahi"),
+    ("pata", "nahin"), ("pata", "nai"), ("nahi", "pata"), ("maloom", "nahi"), ("malum", "nahi"),
+    ("kya", "matlab"), ("pata", "na"), ("bujhail", "na"),
+    ("dont", "know"), ("don", "t", "know"), ("do", "not", "know"), ("didnt", "understand"),
+    ("didn", "t", "understand"), ("not", "understand"), ("not", "clear"), ("no", "idea"),
+    ("అర్థం", "కాలేదు"), ("అర్ధం", "కాలేదు"), ("అర్థం", "కాలే"), ("అర్థంకాలేదు",), ("అర్ధంకాలేదు",),
+    ("అర్థం", "కావడం", "లేదు"), ("తెలియదు",), ("తెలీదు",), ("తెలియదండి",), ("తెలీదండి",), ("తెలియలేదు",),
+    ("ಅರ್ಥ", "ಆಗಲಿಲ್ಲ"), ("ಅರ್ಥ", "ಆಗಿಲ್ಲ"), ("ಅರ್ಥ", "ಆಗ್ಲಿಲ್ಲ"), ("ಅರ್ಥವಾಗಲಿಲ್ಲ",), ("ಅರ್ಥವಾಗಿಲ್ಲ",),
+    ("ಗೊತ್ತಿಲ್ಲ",), ("ಗೊತ್ತಿಲ್ಲಾ",), ("ಗೊತ್ತಾಗಲಿಲ್ಲ",), ("ಗೊತ್ತಾಗಿಲ್ಲ",), ("ಗೊತ್ತಿಲ್ರೀ",),
+    ("ବୁଝିପାରିଲି", "ନାହିଁ"), ("ବୁଝି", "ପାରିଲି", "ନାହିଁ"), ("ବୁଝିଲି", "ନାହିଁ"), ("ବୁଝିପାରିଲିନି",),
+    ("ବୁଝିଲିନି",), ("ବୁଝିପାରୁନି",), ("ଜାଣିନି",), ("ଜାଣେନା",), ("ଜାଣି", "ନାହିଁ"), ("ଜାଣିନାହିଁ",), ("ଜାଣେ", "ନାହିଁ"),
+]]
+# "Say that again": the question is repeated, and it doesn't count as a failed answer (twice per question).
+REPEAT_PHRASES = [tuple(key(w) for w in p) for p in [
+    ("फिर", "से"), ("फिरसे",), ("दोबारा",), ("दुबारा",), ("एक", "बार", "और"), ("एक", "बार", "फिर"),
+    ("फिर", "बोलिए"), ("फिर", "बोलो"), ("धीरे",), ("धीमे",), ("क्या", "बोले"), ("क्या", "बोला"), ("क्या", "कहा"),
+    ("क्या", "बोलीं"), ("phir", "se"), ("fir", "se"), ("phirse",), ("dobara",), ("dubara",), ("ek", "baar", "aur"),
+    ("dheere",), ("dhire",), ("kya", "bole"), ("kya", "bola"), ("kya", "kaha"), ("repeat",), ("again",),
+    ("pardon",), ("మళ్ళీ",), ("మళ్లీ",), ("మరోసారి",), ("ఇంకోసారి",), ("మెల్లగా",), ("ఏమన్నారు",), ("ಮತ್ತೆ",),
+    ("ಮತ್ತೊಮ್ಮೆ",), ("ಇನ್ನೊಮ್ಮೆ",), ("ನಿಧಾನವಾಗಿ",), ("ನಿಧಾನ",), ("ಏನಂದ್ರಿ",), ("ಏನು", "ಹೇಳಿದ್ರಿ"), ("ପୁଣି",),
+    ("ପୁଣିଥରେ",), ("ଆଉ", "ଥରେ"), ("ଆଉଥରେ",), ("ଧୀରେ",), ("କଣ", "କହିଲେ"),
+]]
+# A bare "what?" / "huh?" said alone is also a request to hear the question again.
+REPEAT_ALONE = K("क्या", "हैं", "kya", "what", "huh", "sorry", "ఏమిటి", "ఏంటి", "ఏమి", "ಏನು", "ಏನ್", "କଣ", "କଅଣ")
+# Verbs of saying that make "phir se" a request to repeat even in a longer sentence ("phir se boliye na").
+SAY_VERBS = K("बोलिए", "बोलिये", "बोलो", "बोलें", "बोल", "कहिए", "कहिये", "कहो", "बताइए", "बताइये", "बताओ", "सुनाइए",
+              "boliye", "bolie", "bolo", "bol", "kahiye", "kaho", "bataiye", "batao", "say", "tell", "speak",
+              "చెప్పండి", "చెప్పు", "చెప్తారా", "ಹೇಳಿ", "ಹೇಳು", "ಹೇಳ್ರಿ", "କୁହନ୍ତୁ", "କୁହ", "କହନ୍ତୁ")
+
+# The check-in's "did you get work?" can be answered about the work and the wages at once:
+# "काम मिला पर पैसा नहीं मिला" (work came, the wages didn't) is a yes for work and a no for wages.
+WORK_WORDS = K("काम", "kaam", "work", "పని", "పనులు", "ಕೆಲಸ", "ಕೆಲ್ಸ", "କାମ")
+MONEY_WORDS = K("पैसा", "पैसे", "पइसा", "पईसा", "मजदूरी", "मज़दूरी", "मजूरी", "मजुरी", "भुगतान", "पेमेंट", "पगार",
+                "तनख्वाह", "paisa", "paise", "paisaa", "paiso", "mazdoori", "majdoori", "majduri", "majoori",
+                "mazduri", "payment", "wage", "wages", "money", "pagar", "డబ్బు", "డబ్బులు", "కూలి", "కూలీ", "జీతం",
+                "వేతనం", "పేమెంట్", "ಹಣ", "ದುಡ್ಡು", "ಕೂಲಿ", "ಸಂಬಳ", "ವೇತನ", "ಪೇಮೆಂಟ್", "ଟଙ୍କା", "ପଇସା", "ମଜୁରି",
+                "ମଜୁରୀ", "ପେମେଣ୍ଟ")
+# "मिला" (got it) is a yes to "did you get work / wages?"; the no forms are listed for Odia, where "not" is glued on.
+YES_STRONG |= K("मिला", "मिली", "mila", "mili", "ମିଳିଲା", "ମିଳିଛି", "ପାଇଲି", "ପାଇଛି", "ଆସିଲା")
+NO_WORDS |= K("ମିଳିନି", "ମିଳିନାହିଁ", "ପାଇନି", "ପାଇନାହିଁ", "ଆସିନି", "ଆସିନାହିଁ", "ହେଲାନି", "ହୋଇନି")
+GOT_PHRASES = [tuple(key(w) for w in p) for p in [
+    ("मिल", "गया"), ("मिल", "गई"), ("मिल", "गयी"), ("mil", "gaya"), ("mil", "gayi"), ("mil", "gai")]]
+# English tens as Hindi speech-to-text writes them, so "बटा थर्टी वन" is /31 ("thirty" + "one").
+TENS.update({key(w): v for w, v in [("ट्वेंटी", 20), ("थर्टी", 30), ("फोर्टी", 40), ("फ़ोर्टी", 40), ("फिफ्टी", 50),
+                                     ("फ़िफ़्टी", 50), ("सिक्सटी", 60), ("सेवेंटी", 70), ("सेवनटी", 70), ("एटी", 80),
+                                     ("नाइंटी", 90), ("नाइनटी", 90)]})
+
+# v1.6.0: "the panchayat refused / didn't take the application / gave no dated receipt" at a check-in.
+# A refusal word with the application (or whoever refused) named, or the application / receipt / stamp with a
+# "didn't take / didn't give" verb right after it. "काम देने से मना" (refused work) is a no-work answer, not this.
+APP_OBJECT = K("आवेदन", "अर्जी", "अरजी", "फॉर्म", "फार्म", "एप्लीकेशन", "एप्लिकेशन", "पावती", "पर्ची", "रसीद",
+               "मोहर", "मुहर", "ठप्पा", "स्टाम्प", "स्टांप", "application", "aavedan", "avedan", "aawedan", "arji",
+               "arzi", "form", "paavati", "pavati", "parchi", "rasid", "raseed", "receipt", "mohar", "muhar", "thappa",
+               "stamp", "దరఖాస్తు", "దరఖాస్తును", "అర్జీ", "అర్జీని", "ఫారం", "ఫారమ్", "అప్లికేషన్", "రసీదు", "రశీదు",
+               "ముద్ర", "స్టాంప్", "ಅರ್ಜಿ", "ಅರ್ಜಿಯನ್ನು", "ಫಾರ್ಮ್", "ಅಪ್ಲಿಕೇಶನ್", "ರಸೀದಿ", "ರಶೀದಿ", "ಮುದ್ರೆ",
+               "ಸ್ಟ್ಯಾಂಪ್", "ଆବେଦନ", "ଦରଖାସ୍ତ", "ଫର୍ମ", "ରସିଦ", "ମୋହର", "ଷ୍ଟାମ୍ପ")
+AUTHORITY = K("पंचायत", "मुखिया", "सचिव", "सेवक", "सरपंच", "प्रधान", "पंचायतवाले", "panchayat", "mukhiya",
+              "sachiv", "sevak", "sarpanch", "pradhan", "పంచాయతీ", "పంచాయతీలో", "పంచాయతీ వాళ్ళు", "సర్పంచ్",
+              "కార్యదర్శి", "ಪಂಚಾಯತ್", "ಪಂಚಾಯಿತಿ", "ಪಂಚಾಯ್ತಿ", "ಪಿಡಿಒ", "ಅಧ್ಯಕ್ಷರು", "ପଞ୍ଚାୟତ", "ସରପଞ୍ଚ", "ସଚିବ")
+REFUSE_WORDS = K("मना", "इनकार", "इंकार", "इन्कार", "inkar", "inkaar", "mana", "refused", "refuse", "rejected",
+                 "నిరాకరించారు", "నిరాకరించాడు", "నిరాకరించింది", "నిరాకరించారండి", "కాదన్నారు",
+                 "ನಿರಾಕರಿಸಿದರು", "ನಿರಾಕರಿಸಿದ", "ನಿರಾಕರಿಸಿದ್ರು", "ಒಪ್ಪಲಿಲ್ಲ", "ମନା", "ଅସ୍ୱୀକାର")
+# Hindi / Odia "took / gave / got / put" (with a "not" next to it); Telugu, Kannada and Odia forms with "not" glued on
+TAKE_VERBS = K("लिया", "ली", "लिए", "लिये", "लेते", "लेता", "दी", "दिया", "दिए", "दिये", "देते", "मिली", "मिला",
+               "लगाई", "लगाया", "लगाए", "लगी", "liya", "li", "liye", "di", "diya", "diye", "mili", "mila", "lagayi",
+               "lagaya", "lagai", "ନେଲେ", "ନେଲା", "ଦେଲେ", "ଦେଲା", "ମିଳିଲା", "ଲଗାଇଲେ", "took", "gave", "give", "take")
+NOT_WORDS = K("नहीं", "नही", "ना", "न", "nahi", "nahin", "nai", "na", "not", "ନାହିଁ", "ନାହିଂ", "ନାହି")
+NEG_TAKE = K("తీసుకోలేదు", "తీసుకోలేదండి", "తీసుకోవట్లేదు", "తీసుకోరు", "ఇవ్వలేదు", "ఇవ్వలేదండి", "వేయలేదు",
+             "వెయ్యలేదు", "పెట్టలేదు", "అందలేదు", "ತೆಗೆದುಕೊಳ್ಳಲಿಲ್ಲ", "ತಗೊಳ್ಳಲಿಲ್ಲ", "ತೊಗೊಳ್ಳಲಿಲ್ಲ", "ಸ್ವೀಕರಿಸಲಿಲ್ಲ",
+             "ಕೊಡಲಿಲ್ಲ", "ಹಾಕಲಿಲ್ಲ", "ಸಿಗಲಿಲ್ಲ", "ନେଲେନି", "ଦେଲେନି", "ନେଇନାହାନ୍ତି", "ଦେଇନାହାନ୍ତି", "ମିଳିନି",
+             "ମିଳିନାହିଁ", "ନେଲାନି", "ଦେଲାନି")
+
+# v1.6.0 item 7: "my job card is with the mukhiya": "कार्ड मुखिया जी के पास है", "mukhiya ne rakh liya",
+# "కార్డు సర్పంచ్ దగ్గర ఉంది", "ಕಾರ್ಡ್ ಪಂಚಾಯಿತಿಯಲ್ಲಿ ಇದೆ", "କାର୍ଡ ସରପଞ୍ଚଙ୍କ ପାଖରେ ଅଛି". Who holds it, by role (the
+# head of the panchayat, the panchayat, its staff, or someone else such as a mate or contractor) ...
+HOLDER_ROLE: dict[str, str] = {}
+for _role, _words in (
+        ("head", ("मुखिया", "मुखियाजी", "सरपंच", "प्रधान", "mukhiya", "mukhia", "mukhiyaji", "sarpanch", "pradhan",
+                  "సర్పంచ్", "సర్పంచి", "సర్పంచు", "ಅಧ್ಯಕ್ಷರು", "ಅಧ್ಯಕ್ಷ", "ಅಧ್ಯಕ್ಷರ", "ಅಧ್ಯಕ್ಷರಿಗೆ", "ସରପଞ୍ଚ",
+                  "ସରପଞ୍ଚଙ୍କ", "ସରପଞ୍ଚଙ୍କୁ", "ମୁଖିଆ", "ମୁଖିଆଙ୍କ")),
+        ("panchayat", ("पंचायत", "पंचायतवाले", "panchayat", "పంచాయతీ", "పంచాయితీ", "ಪಂಚಾಯತ್", "ಪಂಚಾಯಿತಿ", "ಪಂಚಾಯ್ತಿ",
+                       "ಪಂಚಾಯಿತಿಯಲ್ಲಿ", "ପଞ୍ଚାୟତ")),
+        ("staff", ("सचिव", "सेवक", "sachiv", "sevak", "కార్యదర్శి", "ಪಿಡಿಒ", "ಕಾರ್ಯದರ್ಶಿ", "ସଚିବ", "ସେବକ")),
+        ("other", ("ठेकेदार", "मेट", "दलाल", "बिचौलिया", "thekedar", "thekedaar", "contractor", "dalal", "కాంట్రాక్టర్",
+                   "మేట్", "మేస్త్రి", "మేస్త్రీ", "ಗುತ್ತಿಗೆದಾರ", "ಕಾಂಟ್ರಾಕ್ಟರ್", "ಮೇಟ್", "ଠିକାଦାର", "ମେଟ", "ମେଟ୍", "ଦଲାଲ"))):
+    for _w in _words:
+        HOLDER_ROLE[key(_w)] = _role
+# ... and the words that say it is with them: "के पास", "దగ్గర", "ಬಳಿ", "ପାଖରେ" (negated right after: "पास नहीं") ...
+HELD_AT = K("पास", "paas", "pass", "pas", "with", "వద్ద", "దగ్గర", "దగ్గరే", "దగ్గరా", "ಹತ್ತಿರ", "ಹತ್ರ", "ಬಳಿ", "ಬಳಿಯೇ",
+            "ପାଖରେ", "ପାଖେ", "ପାଖରେହିଁ")
+# ... or that they kept / took / were given it ("रख लिया", "జమా", "తీసుకున్నారు", "ಇಟ್ಟುಕೊಂಡಿದ್ದಾರೆ", "ରଖିଛନ୍ତି") ...
+HELD_VERBS = K("रख", "रखा", "रखी", "रखे", "रखवा", "रखवाया", "रखवाई", "जमा", "दबा", "दबाया", "दबाकर", "ले", "rakh",
+               "rakha", "rakhi", "rakhe", "rakhwa", "rakhwaya", "jama", "daba", "dabaya", "le", "kept", "took", "taken",
+               "keeps", "ఉంచుకున్నారు", "ఉంచుకున్నాడు", "పెట్టుకున్నారు", "పెట్టుకున్నాడు", "తీసుకున్నారు",
+               "తీసుకున్నాడు", "తీసుకెళ్లారు", "ఇచ్చాను", "ఇచ్చాం", "ఇచ్చాము", "ಇಟ್ಟುಕೊಂಡಿದ್ದಾರೆ",
+               "ಇಟ್ಕೊಂಡಿದ್ದಾರೆ", "ಇಟ್ಟುಕೊಂಡಿದ್ದಾನೆ", "ತಗೊಂಡಿದ್ದಾರೆ", "ತೆಗೆದುಕೊಂಡಿದ್ದಾರೆ", "ತಗೊಂಡ್ರು", "ಕೊಟ್ಟಿದ್ದೇನೆ",
+               "ಕೊಟ್ಟೆ", "ରଖିଛନ୍ତି", "ରଖିଛି", "ରଖିଦେଇଛନ୍ତି", "ରଖିଲେ", "ନେଇଛନ୍ତି", "ନେଇଗଲେ", "ଜମା")
+# ... or that it sits in the panchayat ("पंचायत में है", "పంచాయతీలో ఉంది", "ಪಂಚಾಯಿತಿಯಲ್ಲಿ ಇದೆ", "ପଞ୍ଚାୟତରେ ଅଛି") ...
+IN_WORDS = K("में", "mein", "me", "mai", "andar")
+IS_WORDS = K("है", "हैं", "hai", "hain", "ఉంది", "ఉన్నది", "ఉన్నాయి", "ಇದೆ", "ಐತೆ", "ಇವೆ", "ଅଛି", "ଅଛନ୍ତି", "ପଡ଼ିଛି")
+# ... or that they won't give it back ("मुखिया ने कार्ड नहीं दिया", "वापस नहीं किया", "సర్పంచ్ కార్డు ఇవ్వలేదు").
+RETURN_VERBS = K("वापस", "लौटाया", "लौटाई", "लौटा", "लौटाते", "wapas", "vapas", "lautaya", "lautai", "return", "returned",
+                 "give", "gave")
+HELD_NOT = K("नहीं", "नही", "nahi", "nahin", "not", "ନାହିଁ", "ନାହିଂ", "లేదు", "లేవు", "ಇಲ್ಲ")
+CARD_WORDS |= K("కార్డును", "కార్డుని", "ಕಾರ್ಡನ್ನು", "ಕಾರ್ಡ್‌ನ್ನು", "जॉबकार्ड", "jobcard")

@@ -161,14 +161,14 @@ T: dict[str, dict[str, str]] = {
               "stamped with the date.",
         "od": "ମାଗଣି ରେକର୍ଡ ହୋଇଗଲା, ରସିଦ ନମ୍ବର {rid}। ଏହି ଆବେଦନ ପଞ୍ଚାୟତରେ ଦିଅନ୍ତୁ ଓ ତାରିଖ ଥିବା ମୋହର ଲଗାନ୍ତୁ।",
     },
-    "proof_phone": {  # a phone caller has no paper in hand: the number is what they keep
-        "hi": "माँग रिकॉर्ड हो गई, रसीद नंबर {rid}। यह नंबर लिख लीजिए। इसी नंबर से आवेदन छापकर पंचायत में मोहर लगवाई "
+    "proof_phone": {  # a phone caller has no paper in hand, and may not read or write: the number twice (v1.5.0)
+        "hi": "माँग रिकॉर्ड हो गई, रसीद नंबर {rid}। एक बार फिर: {rid}। इसी नंबर से आवेदन छापकर पंचायत में मोहर लगवाई "
               "जा सकती है।",
-        "roman": "Maang record ho gayi, rasid number {rid}. Yeh number likh lijiye. Isi number se aavedan chhaapkar "
+        "roman": "Maang record ho gayi, rasid number {rid}. Ek baar phir: {rid}. Isi number se aavedan chhaapkar "
                  "panchayat mein mohar lagwayi ja sakti hai.",
-        "en": "Your request is recorded. Receipt number {rid}. Please note this number down. With it, the application "
+        "en": "Your request is recorded. Receipt number {rid}. Once more: {rid}. With this number, the application "
               "can be printed and stamped at the panchayat.",
-        "od": "ମାଗଣି ରେକର୍ଡ ହୋଇଗଲା, ରସିଦ ନମ୍ବର {rid}। ଏହି ନମ୍ବର ଲେଖି ରଖନ୍ତୁ। ଏହି ନମ୍ବରରୁ ଆବେଦନ ଛାପି ପଞ୍ଚାୟତରେ ମୋହର "
+        "od": "ମାଗଣି ରେକର୍ଡ ହୋଇଗଲା, ରସିଦ ନମ୍ବର {rid}। ଆଉ ଥରେ: {rid}। ଏହି ନମ୍ବରରୁ ଆବେଦନ ଛାପି ପଞ୍ଚାୟତରେ ମୋହର "
               "ଲଗାଯାଇପାରିବ।",
     },
     "share_ask": {
@@ -183,9 +183,11 @@ T: dict[str, dict[str, str]] = {
         "hi": "ठीक है, कॉपी किसी को नहीं भेजी गई।", "roman": "Theek hai, copy kisi ko nahi bheji gayi.",
         "en": "Okay, the copy has not been shared with anyone.", "od": "ଠିକ୍ ଅଛି, କପି କାହାକୁ ପଠାଯାଇନାହିଁ।",
     },
-    "deadline": {
-        "hi": "{due} तक काम मिलना चाहिए। हम याद दिलाएँगे।", "roman": "{due} tak kaam milna chahiye. Hum yaad dilayenge.",
-        "en": "You should get work by {due}. We will remind you.", "od": "{due} ସୁଦ୍ଧା କାମ ମିଳିବା ଉଚିତ। ଆମେ ମନେ ପକାଇ ଦେବୁ।",
+    "deadline": {  # v1.5.0: no "we will remind you": nothing sends reminders by itself; the worker knows what to do
+        "hi": "{due} तक काम मिलना चाहिए। न मिले, तो यूनियन के साथी को बताइए।",
+        "roman": "{due} tak kaam milna chahiye. Na mile, to union ke saathi ko bataiye.",
+        "en": "You should get work by {due}. If you don't, tell the union volunteer.",
+        "od": "{due} ସୁଦ୍ଧା କାମ ମିଳିବା ଉଚିତ। ନ ମିଳିଲେ, ସଂଘର ସାଥୀଙ୍କୁ କୁହନ୍ତୁ।",
     },
     "goodbye": {
         "hi": "धन्यवाद। नमस्ते।", "roman": "Dhanyavaad. Namaste.", "en": "Thank you. Goodbye.",
@@ -228,20 +230,19 @@ T: dict[str, dict[str, str]] = {
         "en": "Photo received. The job card number will be checked from the photo.",
         "od": "ଫଟୋ ମିଳିଗଲା। ଜବ୍ କାର୍ଡ ନମ୍ବର ଫଟୋରୁ ଯାଞ୍ଚ କରାଯିବ।",
     },
+    # v1.5.0: no SMS promise. The prototype sends no SMS (it only notes one in the helper's outbox), so the web app
+    # says what the phone line says.
     "silence_end": {
-        "hi": "आवाज़ नहीं आ रही, इसलिए कॉल ख़त्म की जा रही है। आपको एसएमएस भेजा जा रहा है, सुविधा हो तब दोबारा कॉल करें।",
-        "roman": "Aawaz nahi aa rahi, isliye call khatam ki ja rahi hai. Aapko SMS bheja ja raha hai, suvidha ho tab "
-                 "dobara call karein.",
-        "en": "I can't hear you, so I'm ending the call. We're sending you an SMS — please call again when it "
-              "suits you.",
-        "od": "ସ୍ୱର ଶୁଣାଯାଉନାହିଁ, ତେଣୁ କଲ୍ ଶେଷ କରାଯାଉଛି। ଆପଣଙ୍କୁ SMS ପଠାଯାଉଛି, ସୁବିଧା ହେଲେ ପୁଣି କଲ୍ କରନ୍ତୁ।",
+        "hi": "आवाज़ नहीं आ रही, इसलिए कॉल ख़त्म की जा रही है। सुविधा हो तब दोबारा कॉल करें।",
+        "roman": "Aawaz nahi aa rahi, isliye call khatam ki ja rahi hai. Suvidha ho tab dobara call karein.",
+        "en": "I can't hear you, so I'm ending the call. Please call again when it suits you.",
+        "od": "ସ୍ୱର ଶୁଣାଯାଉନାହିଁ, ତେଣୁ କଲ୍ ଶେଷ କରାଯାଉଛି। ସୁବିଧା ହେଲେ ପୁଣି କଲ୍ କରନ୍ତୁ।",
     },
     "consent_unclear_end": {
-        "hi": "आवाज़ साफ़ नहीं आई। कुछ भी सेव नहीं किया गया। आपको एसएमएस भेजा जा रहा है, दोबारा कॉल करें।",
-        "roman": "Aawaz saaf nahi aayi. Kuch bhi save nahi kiya gaya. Aapko SMS bheja ja raha hai, dobara call "
-                 "karein.",
-        "en": "I couldn't hear clearly. Nothing has been saved. We're sending you an SMS — please call again.",
-        "od": "ସ୍ୱର ସ୍ପଷ୍ଟ ଶୁଣାଗଲା ନାହିଁ। କିଛି ସେଭ୍ କରାଯାଇନାହିଁ। ଆପଣଙ୍କୁ SMS ପଠାଯାଉଛି, ପୁଣି କଲ୍ କରନ୍ତୁ।",
+        "hi": "आवाज़ साफ़ नहीं आई। कुछ भी सेव नहीं किया गया। दोबारा कॉल करें।",
+        "roman": "Aawaz saaf nahi aayi. Kuch bhi save nahi kiya gaya. Dobara call karein.",
+        "en": "I couldn't hear clearly. Nothing has been saved. Please call again.",
+        "od": "ସ୍ୱର ସ୍ପଷ୍ଟ ଶୁଣାଗଲା ନାହିଁ। କିଛି ସେଭ୍ କରାଯାଇନାହିଁ। ପୁଣି କଲ୍ କରନ୍ତୁ।",
     },
     # the phone line sends no SMS, so it never says one is on the way
     "silence_end_phone": {
@@ -454,9 +455,252 @@ T: dict[str, dict[str, str]] = {
         "od": "ଠିକ୍ ଅଛି, ଆମେ ଆଉ ଆପଣଙ୍କୁ କଲ୍ କରିବୁ ନାହିଁ। ଆପଣଙ୍କ ରସିଦ ସୁରକ୍ଷିତ। କେବେ ସାହାଯ୍ୟ ଦରକାର ହେଲେ, ସଂଘ ସହ "
               "{union_phone} ରେ କଥା ହୁଅନ୍ତୁ।",
     },
-    "checkin_unclear_end": {
-        "hi": "आवाज़ साफ़ नहीं आई। हम बाद में फिर कॉल करेंगे।", "roman": "Aawaz saaf nahi aayi. Hum baad mein phir call karenge.",
-        "en": "I couldn't hear clearly. We'll call again later.", "od": "ସ୍ୱର ସ୍ପଷ୍ଟ ଶୁଣାଗଲା ନାହିଁ। ଆମେ ପରେ ପୁଣି କଲ୍ କରିବୁ।",
+    # v1.5.0: "say again" and "I didn't understand" are never a no
+    "repeat_lead": {
+        "hi": "ज़रूर, फिर से सुनिए।", "roman": "Zaroor, phir se suniye.", "en": "Sure, here it is again.",
+        "od": "ନିଶ୍ଚୟ, ପୁଣି ଶୁଣନ୍ତୁ।",
+    },
+    "confused_lead": {
+        "hi": "कोई बात नहीं, आसान शब्दों में पूछते हैं।", "roman": "Koi baat nahi, aasaan shabdon mein poochhte hain.",
+        "en": "No problem, let me ask it more simply.", "od": "କିଛି କଥା ନାହିଁ, ସହଜ ଭାଷାରେ ପଚାରୁଛି।",
+    },
+    "consent_simple": {
+        "hi": "यह कॉल पंचायत से काम माँगने के लिए है, और आपको इसकी रसीद मिलेगी। बात रिकॉर्ड होगी। शुरू करें? हाँ या ना "
+              "बोलिए।",
+        "roman": "Yeh call panchayat se kaam maangne ke liye hai, aur aapko iski rasid milegi. Baat record hogi. Shuru "
+                 "karein? Haan ya na boliye.",
+        "en": "This call is to ask the panchayat for work, and you will get a receipt for it. The call will be "
+              "recorded. Shall we start? Say yes or no.",
+        "od": "ଏହି କଲ୍ ପଞ୍ଚାୟତରୁ କାମ ମାଗିବା ପାଇଁ, ଆଉ ଆପଣ ଏହାର ରସିଦ ପାଇବେ। କଥା ରେକର୍ଡ ହେବ। ଆରମ୍ଭ କରିବା କି? ହଁ କିମ୍ବା ନା "
+              "କୁହନ୍ତୁ।",
+    },
+    "checkin_simple": {
+        "hi": "पंचायत से काम मिला? हाँ या ना बोलिए।", "roman": "Panchayat se kaam mila? Haan ya na boliye.",
+        "en": "Did the panchayat give you work? Say yes or no.", "od": "ପଞ୍ଚାୟତରୁ କାମ ମିଳିଲା କି? ହଁ କିମ୍ବା ନା କୁହନ୍ତୁ।",
+    },
+    "drafts_offer_simple": {
+        "hi": "काम नहीं मिला तो आपको भत्ता मिल सकता है। क्या हम भत्ते की अर्ज़ी और शिकायत लिख दें? हाँ या ना बोलिए।",
+        "roman": "Kaam nahi mila to aapko bhatta mil sakta hai. Kya hum bhatte ki arzi aur shikayat likh dein? Haan ya "
+                 "na boliye.",
+        "en": "Since you didn't get work, you can get an allowance. Shall we write the allowance request and a "
+              "complaint for you? Say yes or no.",
+        "od": "କାମ ମିଳିନଥିବାରୁ ଆପଣ ଭତ୍ତା ପାଇପାରିବେ। ଆମେ ଭତ୍ତା ଆବେଦନ ଓ ଅଭିଯୋଗ ଲେଖିଦେବୁ କି? ହଁ କିମ୍ବା ନା କୁହନ୍ତୁ।",
+    },
+    "allowance_offer_simple": {
+        "hi": "काम नहीं मिला तो आपको भत्ता मिल सकता है। क्या हम भत्ते की अर्ज़ी लिख दें? हाँ या ना बोलिए।",
+        "roman": "Kaam nahi mila to aapko bhatta mil sakta hai. Kya hum bhatte ki arzi likh dein? Haan ya na boliye.",
+        "en": "Since you didn't get work, you can get an allowance. Shall we write the allowance request for you? "
+              "Say yes or no.",
+        "od": "କାମ ମିଳିନଥିବାରୁ ଆପଣ ଭତ୍ତା ପାଇପାରିବେ। ଆମେ ଭତ୍ତା ଆବେଦନ ଲେଖିଦେବୁ କି? ହଁ କିମ୍ବା ନା କୁହନ୍ତୁ।",
+    },
+    "wages_simple": {
+        "hi": "क्या मज़दूरी का पैसा मिल गया? हाँ या ना बोलिए।", "roman": "Kya mazdoori ka paisa mil gaya? Haan ya na boliye.",
+        "en": "Did you get the money for your work? Say yes or no.", "od": "ମଜୁରି ଟଙ୍କା ମିଳିଗଲା କି? ହଁ କିମ୍ବା ନା କୁହନ୍ତୁ।",
+    },
+    "grievance_simple": {
+        "hi": "शिकायत के बाद क्या आपको काम या भत्ता मिला? हाँ या ना बोलिए।",
+        "roman": "Shikayat ke baad kya aapko kaam ya bhatta mila? Haan ya na boliye.",
+        "en": "After the complaint, did you get work or the allowance? Say yes or no.",
+        "od": "ଅଭିଯୋଗ ପରେ ଆପଣଙ୍କୁ କାମ କିମ୍ବା ଭତ୍ତା ମିଳିଲା କି? ହଁ କିମ୍ବା ନା କୁହନ୍ତୁ।",
+    },
+    "consent_confused_end": {
+        "hi": "कोई बात नहीं। अभी कुछ भी सेव नहीं हुआ। यूनियन के साथी आपको यह समझा सकते हैं: {union_phone}। जब चाहें "
+              "दोबारा कॉल करें।",
+        "roman": "Koi baat nahi. Abhi kuch bhi save nahi hua. Union ke saathi aapko yeh samjha sakte hain: "
+                 "{union_phone}. Jab chahein dobara call karein.",
+        "en": "No problem. Nothing has been saved. A union volunteer can explain this to you: {union_phone}. Call "
+              "again whenever you like.",
+        "od": "କିଛି କଥା ନାହିଁ। ଏବେ କିଛି ସେଭ୍ ହୋଇନାହିଁ। ସଂଘର ସାଥୀ ଆପଣଙ୍କୁ ଏହା ବୁଝାଇଦେବେ: {union_phone}। ଯେତେବେଳେ "
+              "ଚାହିଁବେ ପୁଣି କଲ୍ କରନ୍ତୁ।",
+    },
+    "checkin_confused_end": {
+        "hi": "कोई बात नहीं। आपकी रसीद में कुछ नहीं बदला। यूनियन के साथी आपसे बात करके पता करेंगे। नमस्ते।",
+        "roman": "Koi baat nahi. Aapki rasid mein kuch nahi badla. Union ke saathi aapse baat karke pata karenge. "
+                 "Namaste.",
+        "en": "No problem. Nothing on your receipt has changed. A union volunteer will talk to you and find out. "
+              "Goodbye.",
+        "od": "କିଛି କଥା ନାହିଁ। ଆପଣଙ୍କ ରସିଦରେ କିଛି ବଦଳିନାହିଁ। ସଂଘର ସାଥୀ ଆପଣଙ୍କ ସହ କଥା ହୋଇ ଜାଣିବେ। ନମସ୍କାର।",
+    },
+    "checkin_clarify_work": {
+        "hi": "समझ गए, पैसा नहीं आया। पहले यह बताइए: क्या आपको काम मिला? हाँ या ना बोलिए।",
+        "roman": "Samajh gaye, paisa nahi aaya. Pehle yeh bataiye: kya aapko kaam mila? Haan ya na boliye.",
+        "en": "Understood, the money hasn't come. First tell me: did you get work? Say yes or no.",
+        "od": "ବୁଝିଲୁ, ଟଙ୍କା ଆସିନାହିଁ। ପ୍ରଥମେ କୁହନ୍ତୁ: ଆପଣଙ୍କୁ କାମ ମିଳିଲା କି? ହଁ କିମ୍ବା ନା କୁହନ୍ତୁ।",
+    },
+    "wages_noted": {
+        "hi": "मज़दूरी मस्टर रोल बंद होने के 15 दिन में मिलनी चाहिए, देर होने पर हर्जाना भी बनता है। हमने नोट कर लिया है कि "
+              "पैसा नहीं आया। यूनियन के साथी मस्टर रोल की तारीख़ जोड़कर मज़दूरी में देरी की शिकायत तैयार करेंगे।",
+        "roman": "Mazdoori muster roll band hone ke 15 din mein milni chahiye, der hone par harjana bhi banta hai. Humne "
+                 "note kar liya hai ki paisa nahi aaya. Union ke saathi muster roll ki tareekh jodkar mazdoori mein "
+                 "deri ki shikayat taiyaar karenge.",
+        "en": "Wages must be paid within 15 days of the muster roll closing, and a delay earns compensation. We've "
+              "noted that the money hasn't come. A union volunteer will add the muster roll date and prepare a "
+              "wage-delay claim.",
+        "od": "ମଷ୍ଟର ରୋଲ୍ ବନ୍ଦ ହେବାର 15 ଦିନ ଭିତରେ ମଜୁରି ମିଳିବା କଥା, ଡେରି ହେଲେ କ୍ଷତିପୂରଣ ମଧ୍ୟ ମିଳେ। ଟଙ୍କା ଆସିନାହିଁ ବୋଲି "
+              "ଆମେ ନୋଟ୍ କରିଛୁ। ସଂଘର ସାଥୀ ମଷ୍ଟର ରୋଲ୍ ତାରିଖ ଯୋଡ଼ି ମଜୁରି ଡେରି ଅଭିଯୋଗ ପ୍ରସ୍ତୁତ କରିବେ।",
+    },
+    # v1.5.0, phone line on a Twilio trial: Twilio cuts a call off at its 10th step, so the call ends first, in words
+    "steps_end_saved": {
+        "hi": "यह कॉल अब ख़त्म करनी होगी। अब तक की जानकारी अधूरी माँग के रूप में सेव हो गई है, रसीद नंबर {rid}। एक बार "
+              "फिर: {rid}। यूनियन का साथी इसी नंबर पर कॉल करके इसे पूरा करेगा।",
+        "roman": "Yeh call ab khatam karni hogi. Ab tak ki jaankari adhoori maang ke roop mein save ho gayi hai, rasid "
+                 "number {rid}. Ek baar phir: {rid}. Union ka saathi isi number par call karke ise poora karega.",
+        "en": "This call has to end now. What you told me so far is saved as an incomplete request, receipt number "
+              "{rid}. Once more: {rid}. A union volunteer will call you back on this number to finish it.",
+        "od": "ଏହି କଲ୍ ଏବେ ଶେଷ କରିବାକୁ ପଡ଼ିବ। ଏଯାଏଁ ମିଳିଥିବା ତଥ୍ୟ ଅସମ୍ପୂର୍ଣ୍ଣ ମାଗଣି ଭାବେ ସେଭ୍ ହେଲା, ରସିଦ ନମ୍ବର {rid}। ଆଉ "
+              "ଥରେ: {rid}। ସଂଘର ଜଣେ ସାଥୀ ଏହି ନମ୍ବରକୁ କଲ୍ କରି ଏହାକୁ ପୂରା କରିବେ।",
+    },
+    "steps_end_receipt": {
+        "hi": "यह कॉल अब ख़त्म करनी होगी। आपकी रसीद का नंबर है {rid}। एक बार फिर: {rid}। धन्यवाद।",
+        "roman": "Yeh call ab khatam karni hogi. Aapki rasid ka number hai {rid}. Ek baar phir: {rid}. Dhanyavaad.",
+        "en": "This call has to end now. Your receipt number is {rid}. Once more: {rid}. Thank you.",
+        "od": "ଏହି କଲ୍ ଏବେ ଶେଷ କରିବାକୁ ପଡ଼ିବ। ଆପଣଙ୍କ ରସିଦ ନମ୍ବର {rid}। ଆଉ ଥରେ: {rid}। ଧନ୍ୟବାଦ।",
+    },
+    "steps_end_nothing": {
+        "hi": "यह कॉल अब ख़त्म करनी होगी। कुछ भी सेव नहीं किया गया। कृपया दोबारा कॉल करें।",
+        "roman": "Yeh call ab khatam karni hogi. Kuch bhi save nahi kiya gaya. Kripya dobara call karein.",
+        "en": "This call has to end now. Nothing has been saved. Please call again.",
+        "od": "ଏହି କଲ୍ ଏବେ ଶେଷ କରିବାକୁ ପଡ଼ିବ। କିଛି ସେଭ୍ କରାଯାଇନାହିଁ। ଦୟାକରି ପୁଣି କଲ୍ କରନ୍ତୁ।",
+    },
+    "steps_end_checkin": {
+        "hi": "यह कॉल अब ख़त्म करनी होगी। आपके अब तक के जवाब सेव हैं। यूनियन का साथी इसी नंबर पर आपको कॉल करेगा।",
+        "roman": "Yeh call ab khatam karni hogi. Aapke ab tak ke jawab save hain. Union ka saathi isi number par aapko "
+                 "call karega.",
+        "en": "This call has to end now. Your answers so far are saved. A union volunteer will call you on this "
+              "number.",
+        "od": "ଏହି କଲ୍ ଏବେ ଶେଷ କରିବାକୁ ପଡ଼ିବ। ଆପଣଙ୍କ ଏଯାଏଁର ଉତ୍ତର ସେଭ୍ ହୋଇଛି। ସଂଘର ଜଣେ ସାଥୀ ଏହି ନମ୍ବରକୁ କଲ୍ କରିବେ।",
+    },
+    "checkin_no_due_amount": {  # v1.6.0
+        "hi": "आपको बेरोज़गारी भत्ता मिल सकता है। माँगे गए {days} दिन का काम न मिले, तो क़ानून के हिसाब से यह कम से कम {amount} रुपये बनता है।",
+        "roman": "Aapko berozgari bhatta mil sakta hai. Maange gaye {days} din ka kaam na mile, to qanoon ke hisaab se yeh kam se kam {amount} rupaye banta hai.",
+        "en": "You may be eligible for an unemployment allowance. If you get no work for the {days} days you asked for, by law it comes to at least {amount} rupees.",
+        "od": "ଆପଣ ବେକାରୀ ଭତ୍ତା ପାଇପାରନ୍ତି। ମାଗିଥିବା {days} ଦିନର କାମ ନ ମିଳିଲେ, ଆଇନ ଅନୁସାରେ ଏହା ଅତି କମରେ {amount} ଟଙ୍କା ହୁଏ।",
+    },
+    "complaint_summary": {  # v1.6.0
+        "hi": "हाँ कहें, तो शिकायत में लिखा होगा कि आपने {asked} को काम माँगा और {due} तक नहीं मिला, और प्रखंड से काम और भत्ता माँगा जाएगा।",
+        "roman": "Haan kahein, to shikayat mein likha hoga ki aapne {asked} ko kaam maanga aur {due} tak nahi mila, aur prakhand se kaam aur bhatta maanga jayega.",
+        "en": "If you say yes, the complaint will say that you asked for work on {asked} and got none by {due}, and it will ask the block office for work and the allowance.",
+        "od": "ହଁ କହିଲେ, ଅଭିଯୋଗରେ ଲେଖାଯିବ ଯେ ଆପଣ {asked}ରେ କାମ ମାଗିଥିଲେ ଓ {due} ସୁଦ୍ଧା ପାଇନାହାନ୍ତି, ଏବଂ ବ୍ଲକରୁ କାମ ଓ ଭତ୍ତା ମଗାଯିବ।",
+    },
+    "refusal_heard": {  # v1.6.0
+        "hi": "पंचायत को हर आवेदन लेना होता है और तारीख़ वाली पावती देनी होती है। मना करना क़ानून के ख़िलाफ़ है। आप सीधे प्रखंड कार्यक्रम अधिकारी को भी आवेदन दे सकते हैं।",
+        "roman": "Panchayat ko har aavedan lena hota hai aur tareekh wali paavati deni hoti hai. Mana karna qanoon ke khilaaf hai. Aap seedhe prakhand karyakram adhikari ko bhi aavedan de sakte hain.",
+        "en": "The panchayat must accept every application and give a dated receipt. Refusing is against the law. You can also apply directly to the block Programme Officer.",
+        "od": "ପଞ୍ଚାୟତକୁ ପ୍ରତ୍ୟେକ ଆବେଦନ ନେବାକୁ ଓ ତାରିଖ ଥିବା ପ୍ରାପ୍ତି ରସିଦ ଦେବାକୁ ପଡ଼େ। ମନା କରିବା ଆଇନ ବିରୁଦ୍ଧ। ଆପଣ ସିଧାସଳଖ ବ୍ଲକ କାର୍ଯ୍ୟକ୍ରମ ଅଧିକାରୀଙ୍କୁ ମଧ୍ୟ ଆବେଦନ ଦେଇପାରିବେ।",
+    },
+    "refusal_offer": {  # v1.6.0
+        "hi": "क्या हम प्रखंड के लिए आवेदन और मना करने की शिकायत बना दें? यूनियन उन्हें आपके साथ जमा करेगी।",
+        "roman": "Kya hum prakhand ke liye aavedan aur mana karne ki shikayat bana dein? Union unhein aapke saath jama karegi.",
+        "en": "Shall we prepare the application for the block office and a complaint about the refusal? The union will submit them with you.",
+        "od": "ଆମେ ବ୍ଲକ ପାଇଁ ଆବେଦନ ଓ ମନା କରିବା ବିଷୟରେ ଅଭିଯୋଗ ପ୍ରସ୍ତୁତ କରିଦେବୁ କି? ସଂଘ ଆପଣଙ୍କ ସହ ସେଗୁଡ଼ିକ ଦାଖଲ କରିବ।",
+    },
+    "refusal_offer_simple": {  # v1.6.0
+        "hi": "प्रखंड के लिए आवेदन और शिकायत बना दें? हाँ या ना बोलिए।",
+        "roman": "Prakhand ke liye aavedan aur shikayat bana dein? Haan ya na boliye.",
+        "en": "Shall we make the application for the block office and the complaint? Say yes or no.",
+        "od": "ବ୍ଲକ ପାଇଁ ଆବେଦନ ଓ ଅଭିଯୋଗ ପ୍ରସ୍ତୁତ କରିବୁ କି? ହଁ କିମ୍ବା ନା କୁହନ୍ତୁ।",
+    },
+    "refusal_drafted": {  # v1.6.0
+        "hi": "प्रखंड के लिए आवेदन और शिकायत तैयार हैं, और यूनियन को भेज दिए गए हैं। प्रखंड की पावती की तारीख़ से 15 दिन में काम मिलना चाहिए।",
+        "roman": "Prakhand ke liye aavedan aur shikayat taiyaar hain, aur union ko bhej diye gaye hain. Prakhand ki paavati ki tareekh se 15 din mein kaam milna chahiye.",
+        "en": "The application for the block office and the complaint are ready and have been sent to the union. You should get work within 15 days of the block office's dated receipt.",
+        "od": "ବ୍ଲକ ପାଇଁ ଆବେଦନ ଓ ଅଭିଯୋଗ ପ୍ରସ୍ତୁତ, ଏବଂ ସଂଘକୁ ପଠାଯାଇଛି। ବ୍ଲକର ପ୍ରାପ୍ତି ରସିଦର ତାରିଖଠାରୁ 15 ଦିନ ଭିତରେ କାମ ମିଳିବା କଥା।",
+    },
+    "pickup": {  # v1.6.0
+        "hi": "छपा हुआ आवेदन {name} के पास मिलेगा: {where}।",
+        "roman": "Chhapa hua aavedan {name} ke paas milega: {where}.",
+        "en": "You can collect the printed application from {name}: {where}.",
+        "od": "ଛପା ଆବେଦନ {name}ଙ୍କ ପାଖରେ ମିଳିବ: {where}।",
+    },
+    "grievance_day": {  # v1.6.0
+        "hi": "हर {day} को शिकायत दिवस होता है। उस दिन आप अपनी शिकायत ख़ुद भी रख सकते हैं।",
+        "roman": "Har {day} ko shikayat diwas hota hai. Us din aap apni shikayat khud bhi rakh sakte hain.",
+        "en": "There is a grievance day every {day}. You can also raise your complaint in person that day.",
+        "od": "ପ୍ରତି {day} ଅଭିଯୋଗ ଦିବସ ହୁଏ। ସେଦିନ ଆପଣ ନିଜେ ମଧ୍ୟ ଅଭିଯୋଗ କହିପାରିବେ।",
+    },
+    "returning_name": {  # v1.6.0
+        "hi": "नमस्ते, मैं काम की रसीद हूँ। क्या आप {name} बोल रहे हैं?",
+        "roman": "Namaste, main Kaam Ki Rasid hoon. Kya aap {name} bol rahe hain?",
+        "en": "Namaste, I am Kaam Ki Rasid. Am I speaking with {name}?",
+        "od": "ନମସ୍କାର, ମୁଁ କାମ କି ରସିଦ। ଆପଣ କ'ଣ {name} କହୁଛନ୍ତି?",
+    },
+    "consent_again": {  # v1.6.0
+        "hi": "ठीक है। यह बात काम की माँग के सबूत के लिए रिकॉर्ड होगी। शुरू करें?",
+        "roman": "Theek hai. Yeh baat kaam ki maang ke saboot ke liye record hogi. Shuru karein?",
+        "en": "All right. This call will be recorded as proof of a request for work. Shall we start?",
+        "od": "ଠିକ୍ ଅଛି। ଏହି କଥାବାର୍ତ୍ତା କାମ ମାଗିବାର ପ୍ରମାଣ ପାଇଁ ରେକର୍ଡ ହେବ। ଆରମ୍ଭ କରିବା କି?",
+    },
+    "returning_waiting": {  # v1.6.0
+        "hi": "आपकी रसीद {rid} दर्ज है। काम मिलने की आख़िरी तारीख़ {due} है।",
+        "roman": "Aapki rasid {rid} darj hai. Kaam milne ki aakhiri tareekh {due} hai.",
+        "en": "Your receipt {rid} is on record. Work is due by {due}.",
+        "od": "ଆପଣଙ୍କ ରସିଦ {rid} ରେକର୍ଡ ହୋଇଛି। କାମ ମିଳିବାର ଶେଷ ତାରିଖ {due}।",
+    },
+    "returning_late": {  # v1.6.0
+        "hi": "आपकी रसीद {rid} पर काम की आख़िरी तारीख़, {due}, निकल चुकी है।",
+        "roman": "Aapki rasid {rid} par kaam ki aakhiri tareekh, {due}, nikal chuki hai.",
+        "en": "On your receipt {rid}, the date for work, {due}, has passed.",
+        "od": "ଆପଣଙ୍କ ରସିଦ {rid} ରେ କାମର ଶେଷ ତାରିଖ, {due}, ପାର ହୋଇଯାଇଛି।",
+    },
+    "returning_complaint": {  # v1.6.0
+        "hi": "आपकी रसीद {rid} पर शिकायत {date} को दी गई है।",
+        "roman": "Aapki rasid {rid} par shikayat {date} ko di gayi hai.",
+        "en": "On your receipt {rid}, a complaint was filed on {date}.",
+        "od": "ଆପଣଙ୍କ ରସିଦ {rid} ରେ {date} ରେ ଅଭିଯୋଗ ଦିଆଯାଇଛି।",
+    },
+    "returning_work": {  # v1.6.0
+        "hi": "आपकी रसीद {rid} पर काम मिलना दर्ज है।",
+        "roman": "Aapki rasid {rid} par kaam milna darj hai.",
+        "en": "Your receipt {rid} shows that work was given.",
+        "od": "ଆପଣଙ୍କ ରସିଦ {rid} ରେ କାମ ମିଳିଛି ବୋଲି ରେକର୍ଡ ଅଛି।",
+    },
+    "returning_incomplete": {  # v1.6.0
+        "hi": "आपकी रसीद {rid} अधूरी है। यूनियन के साथी से इसे पूरा करवा सकते हैं।",
+        "roman": "Aapki rasid {rid} adhuri hai. Union ke saathi se ise poora karwa sakte hain.",
+        "en": "Your receipt {rid} is incomplete. A union volunteer can help you complete it.",
+        "od": "ଆପଣଙ୍କ ରସିଦ {rid} ଅସମ୍ପୂର୍ଣ୍ଣ। ସଂଘର ଜଣେ ସାଥୀଙ୍କ ସାହାଯ୍ୟରେ ଏହାକୁ ପୂରା କରିପାରିବେ।",
+    },
+    "returning_new": {  # v1.6.0
+        "hi": "क्या आप फिर से काम माँगना चाहते हैं? हाँ कहें, तो यह बात भी सबूत के लिए रिकॉर्ड होगी।",
+        "roman": "Kya aap phir se kaam maangna chahte hain? Haan kahein, to yeh baat bhi saboot ke liye record hogi.",
+        "en": "Do you want to ask for work again? If you say yes, this call will also be recorded as proof.",
+        "od": "ଆପଣ ପୁଣି କାମ ମାଗିବାକୁ ଚାହାଁନ୍ତି କି? ହଁ କହିଲେ, ଏହି କଥାବାର୍ତ୍ତା ମଧ୍ୟ ପ୍ରମାଣ ପାଇଁ ରେକର୍ଡ ହେବ।",
+    },
+    "returning_new_simple": {  # v1.6.0
+        "hi": "फिर से काम माँगना है? हाँ या ना बोलिए।",
+        "roman": "Phir se kaam maangna hai? Haan ya na boliye.",
+        "en": "Do you want to ask for work again? Say yes or no.",
+        "od": "ପୁଣି କାମ ମାଗିବେ କି? ହଁ କିମ୍ବା ନା କୁହନ୍ତୁ।",
+    },
+    "returning_bye": {  # v1.6.0
+        "hi": "ठीक है। आपकी रसीद {rid} सुरक्षित है। नमस्ते।",
+        "roman": "Theek hai. Aapki rasid {rid} surakshit hai. Namaste.",
+        "en": "All right. Your receipt {rid} is safe. Goodbye.",
+        "od": "ଠିକ୍ ଅଛି। ଆପଣଙ୍କ ରସିଦ {rid} ସୁରକ୍ଷିତ ଅଛି। ନମସ୍କାର।",
+    },
+    "farm_pause_kept": {  # v1.6.0
+        "hi": "ठीक है, आपकी बताई तारीख़ ही दर्ज कर रहे हैं। रोक के दौरान काम नहीं खुलता, इसलिए काम की आख़िरी तारीख़ रोक ख़त्म होने के बाद से गिनी जाएगी।",
+        "roman": "Theek hai, aapki batayi tareekh hi darj kar rahe hain. Rok ke dauraan kaam nahi khulta, isliye kaam ki aakhiri tareekh rok khatam hone ke baad se gini jayegi.",
+        "en": "All right, I am recording the date you gave. Work does not open during the pause, so the date for work counts from when the pause ends.",
+        "od": "ଠିକ୍ ଅଛି, ଆପଣ କହିଥିବା ତାରିଖ ହିଁ ରେକର୍ଡ କରୁଛୁ। ରୋକ ସମୟରେ କାମ ଖୋଲେ ନାହିଁ, ତେଣୁ କାମର ଶେଷ ତାରିଖ ରୋକ ଶେଷ ହେବା ପରଠାରୁ ଗଣାଯିବ।",
+    },
+    "card_held_noted": {  # v1.6.0 item 7: "कार्ड मुखिया जी के पास है"
+        "hi": "कोई बात नहीं। कार्ड के बिना भी आपकी माँग आज की तारीख़ से दर्ज होगी; कार्ड नंबर बाद में जोड़ा जा सकता है।",
+        "roman": "Koi baat nahi. Card ke bina bhi aapki maang aaj ki tareekh se darj hogi; card number baad mein joda ja sakta hai.",
+        "en": "That's all right. Your request is recorded with today's date even without the card; the card number can be added later.",
+        "od": "କିଛି ଅସୁବିଧା ନାହିଁ। କାର୍ଡ ବିନା ମଧ୍ୟ ଆପଣଙ୍କ ମାଗଣି ଆଜିର ତାରିଖରେ ରେକର୍ଡ ହେବ; କାର୍ଡ ନମ୍ବର ପରେ ଯୋଡ଼ାଯାଇପାରିବ।",
+    },
+    "card_held_next": {  # v1.6.0 item 7: said before goodbye on a receipt saved while the card is held
+        "hi": "कार्ड नंबर जुड़ते ही काम की आख़िरी तारीख़ तय होगी, आज से गिनकर। कार्ड लौटवाने के लिए प्रखंड को चिट्ठी यूनियन का साथी बना सकता है।",
+        "roman": "Card number judte hi kaam ki aakhiri tareekh tay hogi, aaj se ginkar. Card lautwane ke liye prakhand ko chitthi union ka saathi bana sakta hai.",
+        "en": "Once the card number is added, the date for work will be fixed, counted from today. A union volunteer can write to the block office to get the card back.",
+        "od": "କାର୍ଡ ନମ୍ବର ଯୋଡ଼ାହେବା ମାତ୍ରେ କାମର ଶେଷ ତାରିଖ ସ୍ଥିର ହେବ, ଆଜିଠାରୁ ଗଣି। କାର୍ଡ ଫେରାଇ ଆଣିବା ପାଇଁ ବ୍ଲକକୁ ଚିଠି ସଂଘର ସାଥୀ ଲେଖିପାରିବେ।",
+    },
+    "checkin_unclear_end": {  # v1.5.0: the helper sees "call back" on the receipt (no "we'll call later" by itself)
+        "hi": "आवाज़ साफ़ नहीं आई। यूनियन का साथी आपको इसी नंबर पर कॉल करेगा।",
+        "roman": "Aawaz saaf nahi aayi. Union ka saathi aapko isi number par call karega.",
+        "en": "I couldn't hear clearly. A union volunteer will call you on this number.",
+        "od": "ସ୍ୱର ସ୍ପଷ୍ଟ ଶୁଣାଗଲା ନାହିଁ। ସଂଘର ଜଣେ ସାଥୀ ଆପଣଙ୍କୁ ଏହି ନମ୍ବରକୁ କଲ୍ କରିବେ।",
     },
 }
 
@@ -516,13 +760,17 @@ REL = {"hi": {}, "od": REL_OD, **{c: m.REL for c, m in _MORE.items()}}  # relati
 # pieces of the read-back ("ठीक है, {value}। सही है?") in each language; {v} {date} {weekday} {n} {j}
 SLOT_TEXT = {
     "hi": {"village": "गाँव {v}", "from": "{date}, {weekday}, से", "days": "{n} दिन", "job_card": "जॉब कार्ड {j}",
-           "photo": "फ़ोटो से जाँचा जाएगा"},
+           "photo": "फ़ोटो से जाँचा जाएगा", "held": "पंचायत के पास है, नंबर बाद में जुड़ेगा",
+           "held_other": "किसी और के पास है, नंबर बाद में जुड़ेगा"},
     "roman": {"village": "gaon {v}", "from": "{date}, {weekday}, se", "days": "{n} din", "job_card": "job card {j}",
-              "photo": "photo se jaancha jayega"},
+              "photo": "photo se jaancha jayega", "held": "panchayat ke paas hai, number baad mein judega",
+              "held_other": "kisi aur ke paas hai, number baad mein judega"},
     "en": {"village": "village {v}", "from": "from {weekday}, {date}", "days": "{n} days", "job_card": "job card {j}",
-           "photo": "to be checked from the photo"},
+           "photo": "to be checked from the photo", "held": "with the panchayat, number to be added later",
+           "held_other": "with someone else, number to be added later"},
     "od": {"village": "ଗାଁ {v}", "from": "{date}, {weekday} ରୁ", "days": "{n} ଦିନ", "job_card": "ଜବ୍ କାର୍ଡ {j}",
-           "photo": "ଫଟୋରୁ ଯାଞ୍ଚ କରାଯିବ"},
+           "photo": "ଫଟୋରୁ ଯାଞ୍ଚ କରାଯିବ", "held": "ପଞ୍ଚାୟତ ପାଖରେ ଅଛି, ନମ୍ବର ପରେ ଯୋଡ଼ାଯିବ",
+           "held_other": "ଅନ୍ୟ କାହା ପାଖରେ ଅଛି, ନମ୍ବର ପରେ ଯୋଡ଼ାଯିବ"},
     **{c: m.SLOTS for c, m in _MORE.items()},
 }
 VARIANTS = ("hi", "roman", "en", "od", "te", "kn")   # every text a slot carries
@@ -637,7 +885,12 @@ def _spell(group: str, digits: list[str], letters: dict, slash_word: str) -> str
 _PAUSE = {"hi": "। ", "od": "। ", "te": ". ", "kn": ". "}  # a short pause between the groups when spoken
 
 
-def job_card_slot(jc: str | None, photo: bool = False) -> dict:
+def job_card_slot(jc: str | None, photo: bool = False, held: str | None = None) -> dict:
+    """`held` (v1.6.0): who has the card ("head", "panchayat", "staff" or "other") when the worker doesn't."""
+    if not jc and held:
+        k = "held_other" if held == "other" else "held"
+        return slot(SLOT_TEXT["hi"][k], roman=SLOT_TEXT["roman"][k], en=SLOT_TEXT["en"][k], od=SLOT_TEXT["od"][k],
+                    te=SLOT_TEXT["te"][k], kn=SLOT_TEXT["kn"][k])
     if not jc:
         if photo:
             return slot(SLOT_TEXT["hi"]["photo"], roman=SLOT_TEXT["roman"]["photo"], en=SLOT_TEXT["en"]["photo"],
@@ -689,7 +942,7 @@ def field_value_slot(field: str, f: dict) -> dict:
         texts = {x: _piece("days", x, n=f["days"]) for x in VARIANTS}
         return slot(texts["hi"], roman=texts["roman"], en=texts["en"], od=texts["od"], te=texts["te"], kn=texts["kn"])
     if field == "job_card":
-        j = job_card_slot(f.get("job_card"), bool(f.get("job_card_photo")))
+        j = job_card_slot(f.get("job_card"), bool(f.get("job_card_photo")), f.get("card_held"))
         texts = {x: _piece("job_card", x, j=j[x]) for x in VARIANTS}
         speaks = {f"{c}_speak": _piece("job_card", c, j=j[f"{c}_speak"] or j[c]) for c in SPOKEN}
         return slot(texts["hi"], roman=texts["roman"], en=texts["en"], od=texts["od"], te=texts["te"],

@@ -11,6 +11,20 @@ const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const SILENCE_MS = 1500;
 const NO_SPEECH_MS = 8000;
 const MAX_UTTERANCE_MS = 25000;
+// v1.5.0: Sarvam never holds the call up. The server gives up on Sarvam after SARVAM_TIMEOUT_SECONDS (6 s); the
+// browser's own limit is 2 s more (upload and network included), from /api/config. Past it: the browser's voice /
+// recogniser.
+const SARVAM_FETCH_MS = 8000;
+
+async function fetchWithin(url, opts, ms) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), ms);
+  try {
+    return await fetch(url, { ...opts, signal: ctl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // v4-lang: the call's language -> the browser's speech code, the voice's language prefix, and its English name
@@ -74,8 +88,9 @@ function encodeWav(samples, rate) {
 }
 
 export class Voice {
-  constructor({ mode = 'browser', onLevel, onInterim, getRate, onNotice } = {}) {
+  constructor({ mode = 'browser', onLevel, onInterim, getRate, onNotice, sarvamMs = SARVAM_FETCH_MS } = {}) {
     this.mode = mode;
+    this.sarvamMs = sarvamMs > 0 ? sarvamMs : SARVAM_FETCH_MS;
     this.onLevel = onLevel;
     this.onInterim = onInterim;
     this.getRate = getRate;
@@ -86,6 +101,14 @@ export class Voice {
     this.speaking = false;
     this.peak = 0;
     this._token = 0;
+    this.ttsMisses = 0;
+  }
+
+  // v1.5.0: a new call tries Sarvam again (one bad moment no longer costs every later call its Sarvam voice).
+  resetForCall() {
+    this.ttsFailed = false;
+    this.sttFailed = false;
+    this.ttsMisses = 0;
   }
 
   // Must be called from a click so audio playback is allowed.
@@ -168,13 +191,24 @@ export class Voice {
     }
   }
 
+  // One slow or failed line is read by the browser's voice; two in a row and the rest of the call uses it.
+  _ttsMiss() {
+    this.ttsMisses += 1;
+    if (this.ttsMisses >= 2) {
+      this.ttsFailed = true;
+      this.onNotice && this.onNotice('Sarvam voice failed — using the browser voice.');
+    }
+    return false;
+  }
+
   async _speakSarvam(text, lang, token) {
     try {
-      const res = await fetch('/api/tts', {
+      const res = await fetchWithin('/api/tts', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, lang }),
-      });
-      if (!res.ok) { this.ttsFailed = true; this.onNotice && this.onNotice('Sarvam voice failed — using the browser voice.'); return false; }
+      }, this.sarvamMs);
+      if (!res.ok) return this._ttsMiss();
       const blob = await res.blob();
+      this.ttsMisses = 0;
       if (token !== this._token) return true;
       const url = URL.createObjectURL(blob);
       const audio = new Audio(url);
@@ -188,8 +222,7 @@ export class Voice {
       URL.revokeObjectURL(url);
       return true;
     } catch {
-      this.ttsFailed = true;
-      return false;
+      return this._ttsMiss();
     }
   }
 
@@ -258,8 +291,12 @@ export class Voice {
     try {
       if (this.mode === 'sarvam' && this.stream && this.ctx && !this.sttFailed) {
         const r = await this._listenSarvam(lang);
-        if (r.event !== 'error' || !SR) return r;
-        this.onNotice && this.onNotice('Sarvam speech-to-text failed — switching to the browser recogniser.');
+        if (r.event !== 'error') return r;
+        // v1.5.0: what the caller just said is lost, so the call asks again (the server does not count it against
+        // them) instead of waiting in silence for a repeat; where the browser has a recogniser, it listens from now on
+        this.onNotice && this.onNotice(SR ? 'Sarvam speech-to-text failed — switching to the browser recogniser.'
+          : 'Sarvam speech-to-text failed — asking again.');
+        return { event: 'error', error: 'stt_retry' };
       }
       if (SR) {
         const r = await this._listenBrowser(lang);
@@ -431,13 +468,13 @@ export class Voice {
     form.append('lang', lang);
     this.onInterim && this.onInterim('', 'सुन लिया, लिख रहे हैं… / transcribing…');
     try {
-      const res = await fetch('/api/stt', { method: 'POST', body: form });
+      const res = await fetchWithin('/api/stt', { method: 'POST', body: form }, this.sarvamMs);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'stt');
       return { transcript: data.transcript || '', stt_lang: data.language_code || null,
         stt_prob: data.language_probability ?? null, peak: this.peak };
     } catch {
-      this.sttFailed = true;
+      this.sttFailed = !!SR;  // with no recogniser to fall back on, Sarvam is tried again on the next answer
       return { event: 'error', error: 'stt' };
     }
   }

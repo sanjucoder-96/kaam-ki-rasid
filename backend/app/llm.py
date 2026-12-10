@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 import logging
 import re
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from datetime import date
 
 import httpx
@@ -39,6 +41,9 @@ Return ONLY a JSON object with exactly these keys:
 Never guess, infer or invent a value the caller did not actually say - use null (or [] for names)."""
 
 WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+# v1.5.0: the LLM answers within a hard time limit (the whole answer, retries included). A late answer is
+# dropped and the rules carry on; its request finishes in the background on one of these threads.
+_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="kkr-llm")
 
 
 def _first_json(text: str) -> dict | None:
@@ -62,8 +67,8 @@ def _first_json(text: str) -> dict | None:
     return None
 
 
-def _post(url: str, headers: dict, body: dict) -> dict:
-    with httpx.Client(timeout=config.LLM_TIMEOUT_SECONDS) as client:
+def _post(url: str, headers: dict, body: dict, seconds: float) -> dict:
+    with httpx.Client(timeout=seconds) as client:
         r = client.post(url, headers=headers, json=body)
         if r.status_code == 400 and "response_format" in body:
             body = {k: v for k, v in body.items() if k != "response_format"}
@@ -72,10 +77,26 @@ def _post(url: str, headers: dict, body: dict) -> dict:
         return r.json()
 
 
-def extract(text: str, target: str | None, today: date, lang: str) -> dict | None:
+def extract(text: str, target: str | None, today: date, lang: str, timeout: float | None = None,
+            channel: str = "web") -> dict | None:
+    """The LLM's reading of one answer, or None if it has none within `timeout` seconds (LLM_TIMEOUT_SECONDS; on a
+    phone call PHONE_LLM_TIMEOUT_SECONDS, as Twilio waits only 5 s for each step of a trial call)."""
     provider = config.llm_provider()
     if not provider or not text:
         return None
+    seconds = timeout or (config.PHONE_LLM_TIMEOUT_SECONDS if channel == "phone" else config.LLM_TIMEOUT_SECONDS)
+    job = _pool.submit(_extract, provider, text, target, today, seconds)
+    try:
+        return job.result(timeout=seconds)
+    except FutureTimeout:
+        log.warning("LLM extraction took longer than %g s, using rules", seconds)
+        return None
+    except Exception as e:  # noqa: BLE001
+        log.warning("LLM extraction failed, using rules: %s", e)
+        return None
+
+
+def _extract(provider: str, text: str, target: str | None, today: date, seconds: float) -> dict | None:
     messages = [
         {"role": "system", "content": SYSTEM.format(today=today.isoformat(), weekday=WEEKDAYS[today.weekday()],
                                                     target=target or "name, job card, village, start date, days")},
@@ -87,12 +108,12 @@ def extract(text: str, target: str | None, today: date, lang: str) -> dict | Non
                          {"api-subscription-key": config.SARVAM_API_KEY,
                           "Authorization": f"Bearer {config.SARVAM_API_KEY}"},
                          {"model": config.SARVAM_LLM_MODEL, "messages": messages, "temperature": 0.1,
-                          "max_tokens": 400, "reasoning_effort": None})
+                          "max_tokens": 400, "reasoning_effort": None}, seconds)
         else:
             data = _post(f"{config.LLM_BASE_URL.rstrip('/')}/chat/completions",
                          {"Authorization": f"Bearer {config.LLM_API_KEY}"},
                          {"model": config.LLM_MODEL, "messages": messages, "temperature": 0,
-                          "response_format": {"type": "json_object"}})
+                          "response_format": {"type": "json_object"}}, seconds)
         content = data["choices"][0]["message"].get("content") or ""
         out = _first_json(content)
         if not isinstance(out, dict):

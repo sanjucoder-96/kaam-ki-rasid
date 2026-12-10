@@ -22,7 +22,8 @@ def test_full_call_over_http():
         assert cfg["voice"] == "browser" and cfg["extractor"] == "rules"
         assert c.get("/").status_code == 200  # web app served
         samples = c.get("/api/requests").json()["requests"]
-        assert {r["color"] for r in samples} == {"green", "amber", "red"}
+        # the three samples (other test files may have left receipts in the shared test data folder)
+        assert {"green", "amber", "red"} <= {r["color"] for r in samples}
 
         r = c.post("/api/calls", json={"lang": "hi"}).json()
         cid = r["call_id"]

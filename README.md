@@ -9,7 +9,7 @@ Built for *India Runs on Voice* (Scaler × Wispr Flow) · Final round · Theme: 
 *[▶ Demo video (3 min)](https://youtu.be/KbGw2zaIuYk)* · *[Pitch deck (PDF)](docs/Kaam-Ki-Rasid-pitch-deck.pdf)* · *[GitHub repository](https://github.com/sanjucoder-96/kaam-ki-rasid)* · *[Run it in one command](#quick-start)*
 
 [![India Runs on Voice](https://img.shields.io/badge/India_Runs_on_Voice-Final_round-FF5722)](https://hackos.scaler.com/wispr/)
-[![Tests](https://img.shields.io/badge/tests-303_passing-2EA44F)](#tests)
+[![Tests](https://img.shields.io/badge/tests-553_passing-2EA44F)](#tests)
 [![Python](https://img.shields.io/badge/Python-3-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![JavaScript](https://img.shields.io/badge/JavaScript-no_build_step-F7DF1E?logo=javascript&logoColor=black)](https://developer.mozilla.org/en-US/docs/Web/JavaScript)
@@ -74,12 +74,13 @@ Kaam Ki Rasid sits on the worker's side of the counter. The worker speaks, and t
 •  *A call keeps its language.* An answer in another script is understood but never switches the call. Only the worker asking (“Telugu lo matladandi”, “ಕನ್ನಡದಲ್ಲಿ ಮಾತಾಡಿ”) or the helper's language menu changes it.
 •  *Numbers and dates as people say them.* “chaudah”, “fourteen”, “चौदह”, “ଚଉଦ”, “పద్నాలుగు”, “ಹದಿನಾಲ್ಕು” and “14” are all 14. “agle Somvar” and “पहली दिसंबर” become exact dates.
 •  *The law's dates in plain code.* 1–125 days, the 15-day due date, each state's farm-season pause and the unemployment-allowance request, then every later clock in the Act (allowance payment, complaint, appeal, wages) on a timeline, with draft letters where the worker needs one.
-•  *Paper the panchayat can stamp.* A one-page application in Devanagari, Odia, Telugu or Kannada with a box for the dated stamp.
+•  *Paper the panchayat can stamp.* A one-page application in Devanagari, Odia, Telugu or Kannada with a box for the dated stamp. Once the helper enters the stamp date, the 15 days count from it.
+•  *What happens at the counter.* “पंचायत ने आवेदन नहीं लिया” on a check-in gets the law and, on a yes, the same application for the block Programme Officer plus a refusal complaint. “कार्ड मुखिया जी के पास है” no longer ends the call: the worker leaves with a dated receipt, the helper adds the number later, and a letter asks the block office to return the card. The allowance is said in rupees (“at least 1050 rupees”), worked out from the state's wage rate.
 
 ### Working product
 
 •  *One command, no keys.* docker compose up runs the whole app. Sarvam AI and any OpenAI-compatible LLM are optional, with automatic fallback.
-•  *303 automated tests* cover the extractor, every call path in this README (failure paths included), the PDF generator, the HTTP API, the helper sign-in, the server's safety checks, the record book, every deadline and letter, the phone line, and the language lock in all four languages.
+•  *553 automated tests* cover the extractor, every call path in this README (failure paths included), confused and “say again” answers in all four languages, the time limits on Sarvam and the LLM, the PDF generator, the HTTP API, the helper sign-in, the server's safety checks, the record book, every deadline and letter, the phone line, and the language lock in all four languages.
 •  *Every outside service fails safely.* A failed Sarvam or LLM call never stops a call: the app carries on with the browser voice and the rules.
 •  *Privacy built in.* Consent first, OTP and PIN blanking, opt-in sharing, “मेरा डेटा हटाओ” with a spoken confirmation, and an optional helper PIN for the dashboard.
 •  *Proof anyone can check.* Each PDF carries a QR code. The check page it opens turns red if the receipt was changed after it was made, and shows no names or numbers.
@@ -123,10 +124,13 @@ The [pitch deck](docs/Kaam-Ki-Rasid-pitch-deck.pdf) covers the market, the cost 
 | ☎️ *A real phone line (optional)* | With Twilio settings, the same dialogue answers a real phone number: Hindi, Telugu and Kannada through Twilio's speech recognition or the keypad, Odia through Sarvam, with a “press 1 for Hindi …” menu when the line takes more than one language. The call is recorded only after consent, kept with the receipt, fingerprinted and deleted from Twilio. Helpers can call a worker back and place real check-in calls, and a live panel shows each call as it happens. Every webhook's Twilio signature is checked |
 | ⌨️ *Keypad fallback* | On the phone line and on the call screen: 1 for yes, 2 for no, and the days, the start date (1 4 1 2 # is 14 December) and the job card (a * between groups) can be typed. Names and the village still need speech |
 | 🧭 *Graceful failure* | Unclear audio re-asks only that field. After two failed tries the request is saved as incomplete and a union volunteer's callback is offered |
+| 🤔 *“Samajh nahi aaya” is never a no* | “समझ नहीं आया”, “फिर से बोलिए”, “అర్థం కాలేదు”, “ಅರ್ಥ ಆಗಲಿಲ್ಲ”, “ବୁଝିପାରିଲି ନାହିଁ” and the like get the question again in simpler words. They are never taken as a “no”, a name or a village. Confused twice at consent: nothing is saved and the union's number is given. Confused twice at a check-in: nothing on the receipt changes and a volunteer is asked to call |
+| ⏱️ *Nothing hangs* | Sarvam's speech gets 6 seconds, then the browser's own voice or recogniser carries on and the question is asked again at once. The LLM is asked only when the rules miss, for 8 seconds (2 on the phone line). On a Twilio trial the agent ends the call politely before Twilio's 10-step cut-off, saves what it has and reads the receipt number twice |
+| ⏸️ *Hold key for live demos* | Press **H** (or the ⏸ chip on the call bar) and the call stops listening while the presenter talks to the room; time on hold never counts as silence. **H** again, or the mic, goes on |
 | 🔒 *OTP / PIN / bank redaction* | Never asked for. If spoken, the caller is warned and the digits are blanked in the stored transcript |
 | 🗑️ *“मेरा डेटा हटाओ”* | Asks “are you sure?” first, because a delete can't be undone. On “haan” it deletes every request, recording, file and SMS for that phone number, then ends the call. On “na”, or if the answer is unclear twice, nothing is deleted |
-| 🔐 *Helper PIN* | Set `HELPER_PIN` and the dashboard, call screen, files and settings ask for it first. Leave it empty and the app stays open, as before |
-| 🗺️ *Village-level dashboard* | Receipts in green / amber / red / grey, a per-village summary showing which villages' requests are being ignored, and the SMS outbox |
+| 🔐 *Helper PIN* | Set `HELPER_PIN` and the dashboard, call screen, files and settings ask for it first. Leave it empty and only this computer and the local network can use the app: anyone who comes in through a tunnel or a public server sees a locked page. Receipt check pages and the phone line work either way |
+| 🗺️ *Village-level dashboard* | Receipts in green / amber / red / grey, a per-village summary showing which villages' requests are being ignored, and the SMS outbox (texts the app would send; the prototype sends none) |
 | 🔑 *Zero-key mode* | No API keys needed: Chrome speech + rule-based extractor. Sarvam AI (recommended) and any OpenAI-compatible LLM are optional, with automatic fallback |
 
 ## Architecture
@@ -182,7 +186,7 @@ sequenceDiagram
     B-->>W: rasid number · Copy mazdoor union ko bhejein?
     W->>B: haan
     B->>U: copy of the application
-    B-->>W: due date · Hum yaad dilayenge
+    B-->>W: due date · Na mile, to union ke saathi ko bataiye
     Note over W,B: check-in calls 5 days before and on the due date
 
 ```
@@ -217,8 +221,9 @@ kaam-ki-rasid/
 ├── backend/
 │   ├── requirements.txt
 │   ├── constraints.txt      Exact version of every package, so a rebuild gets the tested set
-│   ├── tests/               Extractor, every call path, PDFs, HTTP API, sign-in, server safety, record book, clocks, phone line
+│   ├── tests/               Extractor, every call path, confusion phrases, time caps, PDFs, HTTP API, sign-in, the locked page, server safety, record book, clocks, phone line
 │   ├── tools/phone_sim.py   Rehearse the phone line without a phone: plays Twilio's part
+│   ├── tools/twilio_check.py  Check the phone line without a call: token, Voice URL, a request signed like Twilio's
 │   └── app/
 │       ├── main.py          FastAPI routes, helper sign-in, file serving, Sarvam proxy
 │       ├── dialogue.py      Call state machine: consent → request → read-back → pause → proof → deadline; check-ins
@@ -236,13 +241,14 @@ kaam-ki-rasid/
 │       └── store.py         SQLite + media files
 ├── frontend/                Plain HTML/CSS/JS web app, no build step: a phone layout and a stage view for laptops and projectors
 │   └── js/
-│       ├── voice.js         Speech in/out, 1.5 s endpointing, 8 s no-speech, call recording
+│       ├── voice.js         Speech in/out, 1.5 s endpointing, 8 s no-speech, an 8 s cap on Sarvam, call recording
 │       ├── i18n.js          On-screen words in Hindi, Odia, Telugu and Kannada
 │       └── app.js           Call screen, read-back, receipt, dashboard, settings
 └── docs/
     ├── demo-script.md       3-minute video script
     ├── final-round-playbook.md  Live demo on 13 Dec: what to say, rehearsal checklist, backup plan
     ├── native-review-te-kn.md   Every Telugu and Kannada line with its English, for a native speaker to check
+    ├── phone-line-403-fix.md    Twilio's "403 bad signature": the causes, and steps to get a live call working
     └── Kaam-Ki-Rasid-pitch-deck.pdf
 
 ```
@@ -267,6 +273,7 @@ cp .env.example .env                     # Windows: copy .env.example .env
 docker compose up
 
 # 5. Opening it to other devices (BIND_ADDRESS=0.0.0.0) or a public URL? Set a helper PIN first
+#    (without one, anyone coming through a tunnel or a public URL only sees a locked page)
 HELPER_PIN=482913 docker compose up      # or put HELPER_PIN=... in .env
                                          # Windows PowerShell: $env:HELPER_PIN="482913"; docker compose up
 
@@ -289,11 +296,11 @@ Zero-key mode is enough to see every step. Sarvam mode is closer to how this wou
 3. Run docker compose up. Speech-to-text switches to saaras:v4, text-to-speech to bulbul:v3 (voice priya) and extraction to sarvam-105b.
 4. Optional: to extract with another model instead, set LLM_API_KEY and LLM_MODEL. Also set LLM_BASE_URL for any OpenAI-compatible API other than OpenAI.
 
-*Design invariant.* The model only proposes fields. Validation, due dates and pause windows are plain code in `rules.py`, and the rules fill any gaps the model leaves. Nothing is guessed: only what was said is filled in, and the read-back lets the worker correct any single field. The LLM gets 8 seconds (`LLM_TIMEOUT_SECONDS`) before the rules take over.
+*Design invariant.* The model only proposes fields. Validation, due dates and pause windows are plain code in `rules.py`, and the rules fill any gaps the model leaves. Nothing is guessed: only what was said is filled in, and the read-back lets the worker correct any single field. The LLM is asked only when the rules didn't get the answer, and gets 8 seconds (`LLM_TIMEOUT_SECONDS`; 2 on the phone line) before the rules take over. Sarvam's speech gets 6 seconds (`SARVAM_TIMEOUT_SECONDS`): past that the browser's own voice or recogniser carries on, so a slow network never leaves the caller in silence.
 
 ## Tests
 
-303 tests cover the extractor, every call path in this README, the PDF generator, the HTTP API, the helper sign-in, the server's safety checks, the record book and check page, every deadline and letter, the phone line (driven by webhooks signed the way Twilio signs them, checked against Twilio's own SDK), and the four languages: the language lock, whole Telugu and Kannada calls, their papers and check page, and the phone line's language menu. They pass on Python 3.12 (the Docker image) and 3.13.
+553 tests cover the extractor, every call path in this README, confused and “say again” answers in all four languages, the time limits on Sarvam and the LLM, the Twilio trial's step limit, the locked page without a PIN, the PDF generator, the HTTP API, the helper sign-in, the server's safety checks, the record book and check page, every deadline and letter, the phone line (driven by webhooks signed the way Twilio signs them, checked against Twilio's own SDK), and the four languages: the language lock, whole Telugu and Kannada calls, their papers and check page, and the phone line's language menu. They pass on Python 3.12 (the Docker image) and 3.13.
 
 ```bash
 cd backend
@@ -303,7 +310,7 @@ pip install -r requirements.txt -c constraints.txt pytest
 # Extractor: numbers, dates, job cards, names, villages, yes/no in Hindi · Bhojpuri · Odia · Telugu · Kannada
 # Dialogue: every call path in this README, failure paths included
 # PDF generator + HTTP API + sign-in + server safety
-pytest -q                                      # 303 tests
+pytest -q                                      # 553 tests
 
 ```
 
@@ -318,7 +325,7 @@ Any Docker host with HTTPS works, because the browser microphone needs HTTPS.
 | Receipts, recordings, PDFs | Persistent disk at `/data` | Without one, data resets when the service restarts |
 | API keys | Host environment variables | All optional. The app runs without them |
 
-Render: **New → Web Service** → this repo → **Docker** runtime → port `8000` → add any keys as environment variables. With `SARVAM_API_KEY` set there, visitors get Sarvam mode without a key of their own, and the key stays on the server.
+Render: **New → Web Service** → this repo → **Docker** runtime → port `8000` → add any keys as environment variables. With `SARVAM_API_KEY` set there, visitors get Sarvam mode without a key of their own, and the key stays on the server. Set `HELPER_PIN` there too and give it to the people trying the app: without a PIN, a public server shows only a locked page (since 1.5.0), so nobody can read the receipts or spend the Sarvam key.
 
 ## Environment Variables
 
@@ -337,23 +344,27 @@ All optional. Put them in a `.env` file next to `docker-compose.yml` (see `.env.
 | `LLM_API_KEY` | — | Key for an OpenAI-compatible API |
 | `LLM_BASE_URL` | `https://api.openai.com/v1` | Base URL of that API |
 | `LLM_MODEL` | — | Model name (required with `LLM_API_KEY`) |
-| `HELPER_PIN` | — | If set, helpers must enter this PIN before the app shows receipts, starts calls or changes settings. A sign-in lasts 12 hours and survives a restart; changing the PIN signs everyone out. Five wrong PINs from one address lock sign-in there for five minutes |
+| `HELPER_PIN` | — | If set, helpers must enter this PIN before the app shows receipts, starts calls or changes settings. A sign-in lasts 12 hours and survives a restart; changing the PIN signs everyone out. Five wrong PINs from one address lock sign-in there for five minutes. If empty, only this computer and the local network can use the app; a request that came through a tunnel or proxy gets a locked page (`403 helper_pin_needed` from the API) |
 | `SEED_SAMPLE_DATA` | `true` | Adds three labelled SAMPLE receipts (green / amber / red) on first start |
 | `DEMO_TODAY` | — | Freezes “today” (`YYYY-MM-DD`) for a demo recording |
 | `TIMEZONE` | `Asia/Kolkata` | Time zone for receipts |
 | `SARVAM_BASE_URL` | `https://api.sarvam.ai` | Sarvam API address (advanced) |
 | `SARVAM_STT_MODE` | `transcribe` | Sarvam speech-to-text mode (advanced) |
-| `LLM_TIMEOUT_SECONDS` | `8` | Seconds to wait for the LLM before the rules take over (advanced) |
-| `PUBLIC_URL` | — | The https address phones use to reach the app (a tunnel or host). Receipt QR codes open `<PUBLIC_URL>/v/<receipt>`, and the phone line needs it. Can also be set in Settings |
+| `LLM_TIMEOUT_SECONDS` | `8` | Seconds to wait for the LLM's whole answer, retries included, before the rules take over. The LLM is asked only when the rules miss (advanced) |
+| `SARVAM_TIMEOUT_SECONDS` | `6` | Seconds to wait for Sarvam speech before the browser's own voice or recogniser takes over (advanced) |
+| `PUBLIC_URL` | — | The https address phones use to reach the app (a tunnel or host). Receipt QR codes open `<PUBLIC_URL>/v/<receipt>`. Can also be set in Settings. The phone line works out the address Twilio called from Twilio's signature, so an old address here doesn't break it |
 | `DEMO_TOOLS` | `true` | Demo buttons: **Simulate tampering**, and check-in calls that act as if today were the step's deadline (their answers are marked as demo dates; the record book keeps the real time). Set `false` for real use |
-| `TWILIO_AUTH_TOKEN` | — | Turns the phone line on. Every webhook must carry Twilio's signature made with this token |
+| `TWILIO_AUTH_TOKEN` | — | Turns the phone line on. Every webhook must carry Twilio's signature made with this token: the primary Auth Token from Twilio Console > Account Info, not a secondary token or an API key secret. Check it without a call: `docker compose exec app python tools/twilio_check.py`. New tunnel address? `twilio_check.py --fix https://<tunnel>` points the number at it (asks first, needs the Account SID) |
 | `TWILIO_ACCOUNT_SID` | — | Needed to record calls, call workers back and place check-in calls (Twilio's REST API), and for Odia calls |
 | `TWILIO_NUMBER` | — | Your Twilio number in +E.164 form, used as the caller ID when the app calls out |
 | `PHONE_VOICE` | `Google.hi-IN-Neural2-A` | Twilio's Hindi voice on the phone line |
 | `PHONE_VOICE_TE` · `PHONE_VOICE_KN` | `Google.te-IN-Standard-A` · `Google.kn-IN-Standard-A` | Twilio's Telugu and Kannada voices |
-| `PHONE_LANGUAGES` | `hi,od,te,kn` | The phone line's language menu, in key order (1 = the first). Odia appears only with a Sarvam key and `TWILIO_ACCOUNT_SID`. A number set up for one language can skip the menu: Voice URL `/phone/voice?lang=te` |
+| `PHONE_LANGUAGES` | `hi,od,te,kn` | The phone line's language menu, in key order (1 = the first). Odia appears only with a Sarvam key and `TWILIO_ACCOUNT_SID`, and not on a trial account. A number set up for one language can skip the menu: Voice URL `/phone/voice?lang=te` |
 | `PHONE_TTS` | `twilio` | `twilio` or `sarvam`: which voice speaks Hindi, Telugu and Kannada on the phone. Odia always uses Sarvam's |
 | `PHONE_RECORD` | `true` | Record the rest of a phone call after the caller says “haan” to consent |
+| `PHONE_TRIAL` | `auto` | Is the Twilio account a free trial? `auto` asks Twilio at start-up (needs `TWILIO_ACCOUNT_SID`; with no SID it counts as a trial). On a trial the agent ends a call politely by step `PHONE_MAX_STEPS`, before Twilio cuts it off at step 10, and Odia is not offered. `true` or `false` overrides |
+| `PHONE_MAX_STEPS` | `8` | On a trial, the step at which the agent ends the call with what it has: it saves an incomplete request (or keeps the receipt) and reads the receipt number twice. 3 to 9. A clean Hindi call takes 6 (one more with the language menu) |
+| `PHONE_LLM_TIMEOUT_SECONDS` · `PHONE_SARVAM_TIMEOUT_SECONDS` | `2` · `2.5` | On the phone line, Twilio waits only 5 seconds for each step of a trial call, so the LLM and Sarvam's voice get this long there (Odia speech-to-text twice Sarvam's); then the rules or Twilio's own voice carry on (advanced) |
 | `DATA_DIR` | `/data` | Where receipts and recordings are stored. Set in the Docker image; change only when running without Docker |
 | `FRONTEND_DIR` | `/app/frontend` | Where the web app's files are. Set in the Docker image; change only when running without Docker |
 
@@ -368,7 +379,7 @@ Agent lines are spoken in the call's language (Hindi below; Odia, Telugu and Kan
 | 3 | **Read-back** | “Maine suna: Ramesh aur Sunita, gaon Rampur, 1 December, Mangalvar, se 14 din.” The job card is read one group at a time, digit by digit, then “Sahi hai?” | Each field is shown with an icon, and the job card is drawn as form boxes. On “na” the agent asks “Kya galat hai?” and re-asks only that field. “nahi, pandrah din” changes only the days and reads them back. |
 | 4 | **Farm-season check** | “… ko kheti ke mausam ki rok hai. Yeh rok … ko khatam hogi. Kya … se maang darj kar doon?” | If the start date falls in the state's pause window (state comes from the job-card prefix: `BH` / `JH` / `OR` / `AP` / `TS` / `KN`), the agent offers the day after the pause ends. |
 | 5 | **Proof** | “Maang record ho gayi, rasid number KKR-0001. Yeh aavedan panchayat mein dein aur tareekh wali mohar lagwayein.” then “Copy mazdoor union ko bhejein?” | Saves the audio, transcript, fields, exact IST time and a receipt ID that is never reused. Makes a one-page PDF in the call's script with a blank stamp box, shows a preview of the page (with Share/Download) and an upload button for a photo of the stamped copy. The copy goes to the union only on “haan”. |
-| 6 | **Deadline** | “8 December tak kaam milna chahiye. Hum yaad dilayenge.” | Due date = the later of (request date + 15 days) and the start date. A countdown is shown. |
+| 6 | **Deadline** | “8 December tak kaam milna chahiye. Na mile, to union ke saathi ko bataiye.” | Due date = the later of (request date + 15 days) and the start date. A countdown is shown. |
 | 7 | **Check-ins** | “Kaam mila?” | Dashboard buttons start the call 5 days before the due date and on it. On “haan” it asks and logs the days worked (green). On “na” on the due date it says “Aapko berozgari bhatta mil sakta hai” (red) and asks once: “Kya hum aapke liye bhatte ka aavedan aur shikayat ki chitthi bana dein?” Only “haan” drafts the allowance request and the complaint letter. “Na”, “rehne do”, cancel, silence, two unclear answers or hanging up draft nothing, and the agent gives the union and block-office numbers. It never promises money. |
 | 8 | **The rest of the law** | “Shikayat ki chitthi taiyaar hai aur union ko bhej di gayi. … Hum … ko phir call karenge.” | On that “haan”, the complaint letter is drafted with the allowance request and sent to the union, and the agent names the next clocks (looked into within 7 working days, resolved within 15). If a complaint is already under way, only the allowance request is offered. Later check-ins follow each clock; a “nahi” at the 15-day check drafts a letter to the District Programme Coordinator. Wage check-ins follow the 15-day wage clock. “ab call mat karo” stops every check-in call for that receipt. |
 
@@ -383,7 +394,11 @@ Agent lines are spoken in the call's language (Hindi below; Odia, Telugu and Kan
 | **No, cancel or silence at an offer** | “Na”, “rehne do”, “cancel”, “ବାଦ୍ ଦିଅ”, “వద్దు”, “ಬೇಡ”, silence or hanging up at the due-date offer drafts nothing. The “no work” answer itself is kept and the receipt is red. |
 | **Mixed languages and numbers** | “chaudah”, “fourteen”, “चौदह”, “ଚଉଦ”, “పద్నాలుగు”, “ಹದಿನಾಲ್ಕು” and “14” are all 14. “ek tareekh”, “1st December”, “पहली दिसंबर”, “agle Somvar”, “kal”, “ଡିସେମ୍ବର 1 ରୁ”, “వచ్చే సోమవారం నుండి” and “ಡಿಸೆಂಬರ್ 14ರಿಂದ” become exact dates. When the month is unclear the next matching date is chosen, and it is always read back with the weekday. |
 | **Misheard input** | Nothing is guessed. Only what was said is filled in, and a correction changes only that field. |
-| **Silence** | After 8 s with no speech the question is repeated once. After a second silence the call ends, a “call us back” SMS is sent (simulated; see the SMS outbox) and nothing is saved. The phone line sends no SMS, so there the agent only asks the caller to call again. |
+| **Silence** | After 8 s with no speech the question is repeated once. After a second silence the call ends and nothing is saved; the agent asks the caller to call again. A “call us back” text is noted in the SMS outbox for the helper (the prototype sends no SMS). The presenter's **Hold** key (H) stops the 8 s clock while they talk to the room. |
+| **“Samajh nahi aaya” / “phir se boliye”** | Never a “no”, a name or a village, in any of the four languages or in Hinglish. The agent says “Koi baat nahi, aasaan shabdon mein poochhte hain” and asks again more simply, or repeats the question. Confused twice at consent: “Abhi kuch bhi save nahi hua”, with the union's number. Confused twice at a check-in: nothing on the receipt changes and the helper sees a callback request. |
+| **“Kaam mila par paisa nahi mila”** | At a check-in this is a yes for the work, not a “no work”. The days are asked, and the unpaid wages are noted on the receipt with a callback for the helper, who adds the muster roll date for a wage-delay claim. “Paisa nahi mila” alone gets one plain question first: “kya aapko kaam mila?” |
+| **Slow Sarvam or LLM** | Sarvam's speech gets 6 s; then the browser's voice reads the line, or the question is asked again at once if a recording couldn't be transcribed (it used to wait 25 s). The LLM runs only when the rules miss, for at most 8 s (2 s on the phone). |
+| **Twilio trial's 10-step limit** | Twilio cuts a trial call off at its 10th step. A clean Hindi call takes 6. By step 8 (`PHONE_MAX_STEPS`) the agent says the call has to end, saves an incomplete request with a callback for the helper (or keeps the receipt it already made), and reads the receipt number twice. Before consent nothing is saved. |
 | **Off-topic or unsupported language** | Explains what the service does and gives the union's number. |
 | **OTP / PIN / bank details** | Never asked for. If the caller says them, the agent warns them and the digits are blanked out in the stored transcript. |
 | **“मेरा डेटा हटाओ”** | Asks “Kya aap sach mein … hatana chahte hain?” first. On “haan” it deletes every request, recording, file and SMS for that phone number and ends the call. On “na”, or two unclear answers, nothing is deleted and the call carries on. |
@@ -442,7 +457,7 @@ Built into every call:
 - **Stored locally.** Receipts, recordings and files stay in the Docker volume on the machine running the app. Speech recognition itself runs on Google's servers in browser mode, or on Sarvam's with a key.
 
 > [!WARNING]
-> Set `HELPER_PIN` before letting anyone else open the app. Without it the app is open to anyone who can reach it. A single shared PIN is a first step; per-helper accounts come before a field pilot.
+> Set `HELPER_PIN` before letting anyone else open the app. Without it, anyone on this computer or the local network can use it (a tunnel or a public server gets only a locked page). A single shared PIN is a first step; per-helper accounts come before a field pilot.
 
 ## API
 
@@ -465,7 +480,7 @@ Built into every call:
 | `POST /api/phone/call` · `POST /api/requests/{id}/phone-call` · `GET /api/phone/live` | Call a worker back · a real check-in call · the live call panel |
 | `GET /api/health` | Health check |
 
-With `HELPER_PIN` set, every `/api/` route except health, config, login, logout and the receipt check needs the sign-in cookie. Twilio's `/phone/` webhooks are checked by their signature instead.
+With `HELPER_PIN` set, every `/api/` route except health, config, login, logout and the receipt check needs the sign-in cookie. Without it, those routes answer only this computer and the local network: a request that came through a tunnel or proxy (it carries `X-Forwarded-For`, `Cf-Connecting-Ip` or the like) gets `403 helper_pin_needed`. Twilio's `/phone/` webhooks are checked by their signature instead.
 
 ## The Demo (3 Beats, ~3 minutes)
 
@@ -478,6 +493,8 @@ With two more minutes:
 4. **Proof nobody can quietly change.** Press **🔍 Check** on the receipt (or scan the PDF's QR code with a phone, once a public address is set): green. Press **🧪 Simulate tampering** and check again: red, “changed after it was made”. Press **↩ Undo the change**.
 5. **The rest of the law.** On the receipt press **📞 Due date** (marked *demo*: the call acts as if today were the due date), answer “नहीं”, then “हाँ” to the offer. The allowance request and the complaint letter open as drafts with their legal basis, and the receipt's timeline shows the next clocks (7 working days, 15 days).
 6. **Telugu and Kannada.** Pick **తెలుగు** or **ಕನ್ನಡ** on the call screen before pressing Call (or say “Telugu lo matladandi” mid-call). The lines, read-back, receipt, PDF, letters and check page follow, and the call stays in that language. For spoken replies on a laptop use Microsoft Edge or a Sarvam key: Chrome has no Telugu or Kannada voice.
+
+On stage, press **H** (or the ⏸ chip) before you talk to the room and **H** again to go on: the call stops listening and the 8-second silence clock stops too.
 
 **Helper & demo controls** also has *Simulate unclear audio*, *Simulate 8 s silence*, “मेरा डेटा हटाओ” and a job-card photo upload. On a laptop the keypad phone on the left has working keys; on a phone, the ⌨ chip on the call bar opens the keypad. Sample replies always carry valid dates and go through the same pipeline as speech. Set `DEMO_TODAY` to freeze “today” for a recording. [`docs/demo-script.md`](docs/demo-script.md) has the full 3-minute script, and [`docs/final-round-playbook.md`](docs/final-round-playbook.md) has the live demo for 13 December, with the spoken dates that work on that day.
 
@@ -494,7 +511,7 @@ India Runs on Voice is about building by talking, not typing.
 
 | Today (prototype) | Next |
 |---|---|
-| The phone line is built for Twilio and tested against simulated, signed Twilio webhooks, but not yet on a live number. Twilio's free trial can take incoming calls from up to five verified numbers in Hindi, Telugu and Kannada (leave `TWILIO_ACCOUNT_SID` empty), but blocks recording, calling workers back and Odia. Twilio's Telugu and Kannada speech recognition is untested on a live call. Indian numbers need an Indian provider with business KYC | A live Indian number through a KYC'd Indian provider (the adapter is one file, `phone.py`), a missed-call-and-call-back number, and real SMS and WhatsApp delivery |
+| The phone line is built for Twilio and tested against simulated, signed Twilio webhooks, but not yet on a live number. Twilio's free trial can take incoming calls from up to five verified numbers in Hindi, Telugu and Kannada (leave `TWILIO_ACCOUNT_SID` empty), but blocks recording, calling workers back and Odia, and cuts a call off at its 10th step (the agent ends it politely by step 8). Twilio's Telugu and Kannada speech recognition is untested on a live call. Indian numbers need an Indian provider with business KYC | A live Indian number through a KYC'd Indian provider (the adapter is one file, `phone.py`), a missed-call-and-call-back number, and real SMS and WhatsApp delivery |
 | Zero-key mode relies on the browser's speech recognition, which often mishears rural Hindi, dialects, names and digits | Sarvam mode as the default, which is closer to how this would run in the field |
 | Prompts in Hindi, Odia, Telugu and Kannada; Bhojpuri, Magahi and Maithili go through the Hindi model | Every language Sarvam supports: speech-to-text in all 22 Indian languages `saaras:v4` covers (Maithili among them), and spoken replies in every language `bulbul` voices cover (10 Indian languages today), with on-screen text where no voice exists yet |
 | Odia, Telugu and Kannada lines drafted for this prototype (every Telugu and Kannada line is listed with its English in [docs/native-review-te-kn.md](docs/native-review-te-kn.md)) | Review by native speakers before any field use, and the same review for every new language |

@@ -337,9 +337,13 @@ def test_odia_on_the_phone_still_needs_sarvam(monkeypatch):
     monkeypatch.setattr(config, "TWILIO_AUTH_TOKEN", "x")
     monkeypatch.setattr(config, "TWILIO_ACCOUNT_SID", "AC" + "0" * 32)
     monkeypatch.setattr(config, "PHONE_LANGUAGES", ["hi", "od", "te", "kn"])
+    monkeypatch.setattr(config, "PHONE_TRIAL", "false")
     monkeypatch.setattr(speech, "enabled", lambda: False)
     assert phone.menu_languages() == ["hi", "te", "kn"]
     monkeypatch.setattr(speech, "enabled", lambda: True)
     assert phone.menu_languages() == ["hi", "od", "te", "kn"]
+    monkeypatch.setattr(config, "PHONE_TRIAL", "true")  # v1.5.0: Odia answers need <Record>, blocked on a trial
+    assert phone.menu_languages() == ["hi", "te", "kn"]
+    monkeypatch.setattr(config, "PHONE_TRIAL", "false")
     monkeypatch.setattr(config, "TWILIO_ACCOUNT_SID", "")
     assert phone.menu_languages() == ["hi", "te", "kn"]

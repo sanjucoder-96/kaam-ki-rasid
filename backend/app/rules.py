@@ -17,6 +17,7 @@ WORK_DUE_DAYS = 15      # work is due within 15 days of the request (Sec. 11(1))
 
 # After the due date: every other clock in the Act
 ALLOWANCE_PAY_DAYS = 15     # Sec. 11(5): the allowance is paid within 15 days of becoming due
+ALLOWANCE_QUARTER_DAYS = 30 # Sec. 11(2): at least a quarter of the wage rate for the first 30 days, at least half after
 ENQUIRY_WORKING_DAYS = 7    # Sch. I para 28(c): enquiry and disposal within 7 working days of the grievance
 RESOLVE_DAYS = 15           # Sch. I para 28(d), (l): resolved within 15 days, else escalated automatically
 APPEAL_DAYS = 45            # Sch. I para 28(j): an appeal is filed within 45 days of the order
@@ -32,6 +33,13 @@ DEFAULT_SETTINGS = {
     "helpline": "1800 000 0000",
     "union": {"name": "Gram Mazdoor Sangathan (sample)", "phone": "1800 123 0000"},
     "block_office": {"name": "Block Programme Office (sample)", "phone": "1800 456 0000"},
+    # v1.6.0: who hands over the printed papers, where and when (said at the end of a call when filled in), and the
+    # weekly grievance day (Sch. I para 28(a)): 0 = Monday ... 6 = Sunday, None = not set.
+    "helper": {"name": "", "place": "", "hours": ""},
+    "grievance_day": None,
+    # v1.6.0: greet a caller who already has a receipt by name (after a name check): "phone" = the phone line only,
+    # "all" = the call screen too (for a demo: it uses the caller ID typed there), "off" = never.
+    "greet_returning": "phone",
     "public_url": "",  # where phones reach this app, for the QR code on receipts (e.g. a tunnel address)
     # Daily wage rate for unskilled work: VB-G RAM G notification of 30 Jun 2026, from 1 Jul 2026. Check before use.
     "wage_rates": {"Bihar": 300, "Jharkhand": 300, "Odisha": 300, "Andhra Pradesh": 312, "Telangana": 308,
@@ -108,6 +116,53 @@ def check_start(d: date | None, today: date) -> str | None:
 def due_date(recorded: date, start: date) -> date:
     """Work is due by the later of (request date + 15 days) and the requested start date."""
     return max(recorded + timedelta(days=WORK_DUE_DAYS), start)
+
+
+def stamped_on(rec: dict) -> date | None:
+    """v1.6.0: the date on the panchayat's (or the block office's) dated receipt, once a helper enters it."""
+    return _d(((rec.get("case") or {}).get("application") or {}).get("stamped_on"))
+
+
+def card_added(rec: dict) -> dict:
+    """v1.6.0 item 7: the job card number a helper added later (its own sealed line), for a receipt saved while the
+    mukhiya or someone else held the card. Empty if none."""
+    return (rec.get("case") or {}).get("card_added") or {}
+
+
+def job_card_of(rec: dict) -> str | None:
+    """The receipt's job card: the one said on the call, else the one a helper added later."""
+    return rec.get("job_card") or card_added(rec).get("job_card")
+
+
+def has_clock(rec: dict) -> bool:
+    """Has the 15-day clock started for this receipt? Not for an incomplete one, except one saved while the card
+    was held, once its number has been added."""
+    if card_added(rec).get("due_date"):
+        return True
+    return bool(rec.get("due_date")) and not rec.get("incomplete_reason") and rec.get("status") != "incomplete"
+
+
+def effective_due(rec: dict) -> date | None:
+    """Sec. 11(1): the 15 days run from the day the application is received. Once a helper enters the date on the
+    office's dated receipt, the due date (and every clock after it) counts from that date; until then the date counted
+    from the call is provisional. The receipt's own sealed due date never changes: the stamp date is a sealed line."""
+    start, st = _d(rec.get("start_date")), stamped_on(rec)
+    pause_end = _d((rec.get("farm_pause") or {}).get("end"))
+    if start and pause_end and start <= pause_end:  # a date kept inside a farm pause: work opens the day after it
+        start = pause_end + timedelta(days=1)
+    if st and start:
+        return due_date(st, start)
+    return _d(rec.get("due_date")) or _d(card_added(rec).get("due_date"))
+
+
+def work_late(rec: dict, day: date) -> bool:
+    """v1.6.1: is the work late on `day`? Once the due date has passed, or on the due date itself after the worker said
+    "no work" on that day's call. Before that, no letter may say "no work by <due date>" or ask for the allowance
+    (Sec. 11(1), 11(2)): a refused application before its due date is a complaint about the refusal only."""
+    due = effective_due(rec)
+    if not due:
+        return False
+    return day > due or (day == due and rec.get("status") == "overdue")
 
 
 def state_from_job_card(jc: str | None) -> str | None:
@@ -198,6 +253,24 @@ def work_end_estimate(start: date, days_worked: int) -> date:
         d += timedelta(days=1)
 
 
+def allowance_estimate(rec: dict, settings: dict) -> dict | None:
+    """Sec. 11(2): the least allowance for the days asked for, if none of them gets work: a quarter of the state's
+    wage rate a day for the first 30 days, half after that. It assumes no allowance was paid earlier in the financial
+    year, so it is a floor for the union to check, never a promise. None if the days or the wage rate are unknown."""
+    try:
+        days = int(rec.get("days") or 0)
+        rate = float((settings.get("wage_rates") or {}).get(rec.get("state") or "", 0) or 0)
+    except (TypeError, ValueError):
+        return None
+    if days <= 0 or rate <= 0:
+        return None
+    q = min(days, ALLOWANCE_QUARTER_DAYS)
+    h = days - q
+    quarter, half = q * rate / 4, h * rate / 2
+    return {"days": days, "rate": rate, "quarter_days": q, "half_days": h, "quarter": quarter, "half": half,
+            "amount": quarter + half}
+
+
 def wage_compensation(unpaid: float, days_late: int) -> float:
     """Sch. II para 6(1): 0.05% of the unpaid wages for each day of delay beyond the 16th day."""
     return round(max(0, days_late) * WAGE_COMP_RATE * max(0.0, unpaid), 2)
@@ -214,7 +287,7 @@ def case_dates(rec: dict, settings: dict) -> dict:
     """The date of every clock that has started for this receipt."""
     case = rec.get("case") or {}
     out: dict[str, date] = {}
-    due = _d(rec.get("due_date"))
+    due = effective_due(rec)
     if not due:
         return out
     out["before"] = due - timedelta(days=5)
@@ -250,7 +323,7 @@ def checkin_date(rec: dict, which: str, settings: dict) -> date | None:
 def case_steps(rec: dict, settings: dict, today: date) -> list[dict]:
     """Every deadline that applies to this receipt, in order, with the rule behind it.
     outcome: "ok" (the law was met or the step is done), "missed", or None (still open)."""
-    if not rec.get("due_date") or rec.get("incomplete_reason"):
+    if not has_clock(rec):
         return []
     case = rec.get("case") or {}
     dates = case_dates(rec, settings)
@@ -261,6 +334,14 @@ def case_steps(rec: dict, settings: dict, today: date) -> list[dict]:
     resolved = _d(case.get("resolved_on"))
     status = rec.get("status")
     steps = [{"key": "asked", "date": _d(rec.get("created_at")), "outcome": "ok", "law": "Sch. II para 2"}]
+    added = _d(card_added(rec).get("on"))
+    if added:  # v1.6.0 item 7: the card was held when the worker asked; its number came later
+        steps.append({"key": "card_added", "date": added, "outcome": "ok", "law": "Sch. II para 1(4)"})
+    refused = _d((case.get("refused") or {}).get("on"))
+    if refused:  # v1.6.0: the panchayat would not take it or give a dated receipt
+        steps.append({"key": "refused", "date": refused, "outcome": "missed", "law": "Sch. II para 2(1), 2(3)"})
+    if stamped_on(rec):  # v1.6.0: the office's dated receipt: the 15 days run from here
+        steps.append({"key": "stamped", "date": stamped_on(rec), "outcome": "ok", "law": "Sec. 11(1)"})
     due_outcome = "ok" if status == "work_given" else ("missed" if status == "overdue" else None)
     steps.append({"key": "due", "date": dates["due"], "outcome": due_outcome, "law": "Sec. 11(1)", "checkin": "due"})
     if "allowance" in dates:
