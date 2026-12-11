@@ -5,7 +5,9 @@
 //  - Sarvam mode (SARVAM_API_KEY set on the server): we record 16 kHz WAV with simple
 //    voice-activity detection and send it to /api/stt; speech comes from /api/tts.
 // Both modes: mic stops after 1.5 s of silence; 8 s with no speech returns "no_speech".
-// The whole call (from consent) is also recorded with MediaRecorder as proof.
+// The whole call (from consent) is also recorded with MediaRecorder as proof. v1.7.0: with Sarvam's voice the
+// recording holds both sides (the mic and the agent's audio are mixed in the AudioContext). The browser's own voice
+// (speechSynthesis) cannot be recorded by any web page: such a part is labelled "agent not in the recording".
 
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const SILENCE_MS = 1500;
@@ -102,6 +104,10 @@ export class Voice {
     this.peak = 0;
     this._token = 0;
     this.ttsMisses = 0;
+    this._mix = null;            // v1.7.0: the recording's mix (mic + the agent's Sarvam audio), while one runs
+    this._agentLines = 0;        // agent lines spoken while the current part was recording...
+    this._agentInFile = 0;       // ...and how many of them went into it
+    this.lastAgentVoice = null;  // the part stopped last: "recorded" | "partly" | "not_recorded"
   }
 
   // v1.5.0: a new call tries Sarvam again (one bad moment no longer costs every later call its Sarvam voice).
@@ -213,12 +219,15 @@ export class Voice {
       const url = URL.createObjectURL(blob);
       const audio = new Audio(url);
       this._audio = audio;
+      const tap = this._tapAgent(audio);
+      if (this.recorder) { this._agentLines += 1; if (tap) this._agentInFile += 1; }  // v1.7.0
       await new Promise((resolve) => {
         this._resolveSpeech = resolve;
         audio.onended = resolve;
         audio.onerror = resolve;
         audio.play().catch(resolve);
       });
+      if (tap) { try { tap.disconnect(); } catch { /* ignore */ } }
       URL.revokeObjectURL(url);
       return true;
     } catch {
@@ -263,8 +272,11 @@ export class Voice {
     }
     // Speak sentence by sentence: Chrome cuts off long utterances.
     const parts = text.split(/(?<=[।?!.])\s+/).filter(Boolean);
+    let counted = false;
     for (const part of parts) {
       if (token !== this._token) return;
+      // v1.7.0: a line in the browser's voice is never in the call recording (no web page can record that voice)
+      if (!counted && this.recorder) { this._agentLines += 1; counted = true; }
       await new Promise((resolve) => {
         const u = new SpeechSynthesisUtterance(part);
         try { u.voice = voice; } catch { /* some browsers reject voice objects; lang still applies */ }
@@ -480,18 +492,72 @@ export class Voice {
   }
 
   // ------------------------------------------------------------ call recording (proof)
+  // v1.7.0: before, MediaRecorder recorded the mic stream alone, so the agent was never in the recording: Sarvam's
+  // voice played from an <audio> element outside it, and the mic's echo cancellation takes the loudspeaker's sound out
+  // of the mic on purpose. Now, while Sarvam's voice is in use, the mic and each Sarvam line are mixed in the page's
+  // AudioContext and the mix is recorded. The browser's own voice cannot be routed anywhere by a web page, so with it
+  // the recording stays the mic alone (as before) and is labelled that way.
+  _canMix() {
+    return !!(this.mode === 'sarvam' && !this.ttsFailed && this.ctx && this.source && this.ctx.state === 'running'
+      && typeof this.ctx.createMediaStreamDestination === 'function');
+  }
+
+  // A Sarvam line plays through the AudioContext: to the loudspeaker as before, and into the recording.
+  _tapAgent(audio) {
+    if (!this._mix || !this.recorder || !this.ctx || this.ctx.state !== 'running') return null;
+    try {
+      const node = this.ctx.createMediaElementSource(audio);
+      node.connect(this.ctx.destination);
+      node.connect(this._mix);
+      return node;
+    } catch {
+      return null;  // the line still plays from the element itself; it is just not in the recording
+    }
+  }
+
+  _dropMix() {
+    if (this._mix && this.source) { try { this.source.disconnect(this._mix); } catch { /* ignore */ } }
+    this._mix = null;
+  }
+
+  // What the part that just stopped holds of the agent's voice.
+  _agentNote(mixed) {
+    const lines = this._agentLines;
+    const inFile = this._agentInFile;
+    if (mixed && inFile >= lines) return 'recorded';
+    return inFile > 0 ? 'partly' : 'not_recorded';
+  }
+
   startRecording() {
     if (!this.stream || this.recorder || !support.recorder || this.recordingDisabled) return;
     const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg']
       .find((m) => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m));
-    try {
-      this._chunks = [];
-      this.recorder = new MediaRecorder(this.stream, mime ? { mimeType: mime } : undefined);
-      this.recorder.ondataavailable = (e) => { if (e.data && e.data.size) this._chunks.push(e.data); };
-      this.recorder.start(1000);
-    } catch {
-      this.recorder = null;
+    this._agentLines = 0;
+    this._agentInFile = 0;
+    this._mix = null;
+    if (this._canMix()) {
+      try {
+        const mix = this.ctx.createMediaStreamDestination();
+        this.source.connect(mix);  // the worker; the agent joins line by line (_tapAgent)
+        this._mix = mix;
+      } catch {
+        this._mix = null;
+      }
     }
+    const make = (stream) => {
+      this._chunks = [];
+      const r = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+      r.ondataavailable = (e) => { if (e.data && e.data.size) this._chunks.push(e.data); };
+      r.start(1000);
+      return r;
+    };
+    try {
+      this.recorder = make(this._mix ? this._mix.stream : this.stream);
+    } catch {
+      this._dropMix();
+      try { this.recorder = make(this.stream); } catch { this.recorder = null; }  // the mic alone, as before
+    }
+    this._recMixed = !!(this.recorder && this._mix);
   }
 
   async stopRecording() {
@@ -502,6 +568,8 @@ export class Voice {
       r.onstop = resolve;
       try { r.stop(); } catch { resolve(); }
     });
+    this.lastAgentVoice = this._agentNote(this._recMixed);
+    this._dropMix();
     const blob = new Blob(this._chunks || [], { type: (r.mimeType || 'audio/webm').split(';')[0] });
     this._chunks = [];
     return blob.size > 2000 ? blob : null;
@@ -512,5 +580,6 @@ export class Voice {
     this.recorder = null;
     this._chunks = [];
     if (r) { try { r.stop(); } catch { /* ignore */ } }
+    this._dropMix();
   }
 }

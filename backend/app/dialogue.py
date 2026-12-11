@@ -30,7 +30,7 @@ from typing import Any, Callable
 
 from . import prompts as P
 from . import rules
-from .nlu.extract import Extraction, extract, has_conflicting_durations
+from .nlu.extract import Extraction, extract, durations_in, has_conflicting_durations
 from .nlu.translit import is_latin, to_roman
 
 log = logging.getLogger("kkr.dialogue")
@@ -528,10 +528,13 @@ class Call:
             except ValueError:
                 pass
         if "days" in missing and str(data.get("days", "")).isascii() and str(data.get("days", "")).isdigit():
-            try:
-                ex.days = int(data["days"])
-            except (TypeError, ValueError):
-                pass
+            n = int(data["days"])
+            heard = durations_in(text, target)
+            # v1.7.0: only a duration the caller actually said. With none heard, never the day of a date said in
+            # the same breath ("15 जनवरी से ..."): the days are then asked for again.
+            said_date = ex.start_date.day if ex.start_date else None
+            if (n in heard) if heard else (n != said_date):
+                ex.days = n
         if any(getattr(ex, field, None) for field in missing):
             self.extractor = "llm"
         return ex
@@ -1181,7 +1184,8 @@ class Call:
         if not rec:
             return self._request_gone(pre)
         if not rules.work_late(rec, self.today):
-            return self._end(pre + [P.render("still_time", self.lang, date=P.date_slot(rules.effective_due(rec))),
+            return self._end(pre + [P.render("still_time_work", self.lang,
+                                             date=P.date_slot(rules.effective_due(rec))),
                                     P.render("goodbye", self.lang)])
         try:
             files = self.svc.make_allowance(rec) or {}
@@ -1236,7 +1240,8 @@ class Call:
         early = self._early(rec, self.which)
         if early:  # called before the deadline: the law still gives time, nothing is drafted
             self.svc.add_checkin(self.request_id, self._checkin("no", early=True), None)
-            return self._end(pre + [P.render("still_time", self.lang, date=P.date_slot(early)), bye])
+            key = "still_time_enquiry" if self.which == "enquiry" else "still_time_resolve"
+            return self._end(pre + [P.render(key, self.lang, date=P.date_slot(early)), bye])
         rec = self.svc.add_checkin(self.request_id, self._checkin("no"), None)
         if not rec:
             return self._request_gone(pre)
@@ -1265,7 +1270,7 @@ class Call:
         early = self._early(rec, "wages")
         if early:
             self.svc.add_checkin(self.request_id, self._checkin("no", early=True), None)
-            return self._end(pre + [P.render("still_time", self.lang, date=P.date_slot(early)), bye])
+            return self._end(pre + [P.render("still_time_wages", self.lang, date=P.date_slot(early)), bye])
         rec = self.svc.add_checkin(self.request_id, self._checkin("no"), None)
         if not rec:
             return self._request_gone(pre)

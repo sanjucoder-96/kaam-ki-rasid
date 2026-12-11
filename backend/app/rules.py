@@ -284,6 +284,20 @@ def wage_compensation(unpaid: float, days_late: int) -> float:
     return round(max(0, days_late) * WAGE_COMP_RATE * max(0.0, unpaid), 2)
 
 
+def wage_delay(closed: date | None, reported: date | None) -> dict | None:
+    """v1.7.0: the days that earn compensation, with the dates counted, so a letter can show its working.
+    Sch. II para 6(1): wages within fifteen days *from* the closing date (the closing day itself is not counted,
+    General Clauses Act s. 9), so day 16 is closed + 16; compensation runs for each day of delay *beyond* it, from
+    closed + 17 up to and including the day the delay was reported. Closing 31 Dec, reported 25 Jan: 17-25 Jan,
+    9 days. (Counting the closing day as day 1 would give 10 days: the department's own calculation decides.)"""
+    if not closed or not reported:
+        return None
+    first = closed + timedelta(days=WAGE_COMP_AFTER + 1)
+    days = max(0, (reported - closed).days - WAGE_COMP_AFTER)
+    return {"day16": closed + timedelta(days=WAGE_COMP_AFTER), "first": first if days else None,
+            "last": reported if days else None, "days": days}
+
+
 def _d(iso: str | None) -> date | None:
     try:
         return date.fromisoformat(str(iso)[:10]) if iso else None
@@ -310,7 +324,11 @@ def case_dates(rec: dict, settings: dict) -> dict:
     order = _d((case.get("order") or {}).get("on"))
     if order:
         out["order"] = order
-        out["appeal"] = order + timedelta(days=APPEAL_DAYS)
+        out["appeal"] = order + timedelta(days=APPEAL_DAYS)  # Sch. I para 28(j): the last day to FILE the appeal
+        appeal_filed = _d((case.get("appeal") or {}).get("filed_on"))
+        if appeal_filed:  # v1.7.0: Sch. I para 28(k): decided within 30 days of being received
+            out["appeal_filed"] = appeal_filed
+            out["appeal_decision"] = appeal_filed + timedelta(days=APPEAL_DECIDE_DAYS)
     if rec.get("status") == "work_given":
         closed = _d((case.get("wages") or {}).get("muster_closed_on"))
         start = _d(rec.get("start_date"))
@@ -366,14 +384,24 @@ def case_steps(rec: dict, settings: dict, today: date) -> list[dict]:
                 a = "no"  # still nothing after 15 days, so nothing within the 7 working days either
             outcome = "ok" if (resolved and resolved <= dates[key]) or a == "yes" else ("missed" if a == "no" else None)
             steps.append({"key": key, "date": dates[key], "outcome": outcome, "law": law, "checkin": key})
-        esc = _d((case.get("escalation") or {}).get("drafted_on"))
-        if esc:
-            steps.append({"key": "escalated", "date": esc, "outcome": "ok", "law": "Sch. I para 28(l), 29"})
+        esc = case.get("escalation") or {}
+        if esc.get("drafted_on"):  # v1.7.0: a draft is not a letter sent: "sent" only once a helper records it
+            sent = _d(esc.get("sent_on"))
+            steps.append({"key": "escalated", "date": sent or _d(esc.get("drafted_on")), "law": "Sch. I para 28(l), 29",
+                          "outcome": "ok" if sent else None, "sent": bool(sent),
+                          "drafted_on": esc.get("drafted_on")})
     if "appeal" in dates:
-        drafted = _d((case.get("appeal") or {}).get("drafted_on"))
+        appeal = case.get("appeal") or {}
+        filed = _d(appeal.get("filed_on"))
         steps.append({"key": "order", "date": dates["order"], "outcome": "ok", "law": "Sch. I para 28(i)"})
-        steps.append({"key": "appeal", "date": dates["appeal"], "law": "Sch. I para 28(j), (k)",
-                      "outcome": "ok" if drafted else ("missed" if today > dates["appeal"] else None)})
+        # v1.7.0: the filing deadline (45 days from the order) and, once filed, the decision deadline (30 days)
+        steps.append({"key": "appeal", "date": dates["appeal"], "law": "Sch. I para 28(j)",
+                      "outcome": "ok" if filed and filed <= dates["appeal"] else
+                      ("missed" if (filed or today) > dates["appeal"] else None),
+                      "drafted": bool(appeal.get("drafted_on")), "filed_on": appeal.get("filed_on")})
+        if filed:
+            steps.append({"key": "appeal_decision", "date": dates["appeal_decision"], "law": "Sch. I para 28(k)",
+                          "outcome": None})
     if "wages" in dates:
         a = answers.get("wages")
         steps.append({"key": "wages", "date": dates["wages_due"], "law": "Sch. II para 6(1)", "checkin": "wages",

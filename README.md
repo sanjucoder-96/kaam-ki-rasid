@@ -294,13 +294,15 @@ Zero-key mode is enough to see every step. Sarvam mode is closer to how this wou
 1. Get a Sarvam AI API key from [sarvam.ai](https://www.sarvam.ai/).
 2. Run `cp .env.example .env` and set `SARVAM_API_KEY`.
 3. Run docker compose up. Speech-to-text switches to saaras:v4, text-to-speech to bulbul:v3 (voice priya) and extraction to sarvam-105b.
-4. Optional: to extract with another model instead, set LLM_API_KEY and LLM_MODEL. Also set LLM_BASE_URL for any OpenAI-compatible API other than OpenAI.
+4. Optional: to extract with another model instead, set LLM_API_KEY and LLM_MODEL. Also set LLM_BASE_URL for any OpenAI-compatible API other than OpenAI. For Groq: `LLM_PROVIDER=openai`, `LLM_BASE_URL=https://api.groq.com/openai/v1`, your Groq key in `LLM_API_KEY` and a model your Groq account has in `LLM_MODEL`.
+
+*The call recording.* With Sarvam's voice the recording of a web call holds both sides: the page mixes the microphone and the agent's lines into it (since 1.7.0). The browser's own voice (no Sarvam key, or a line Sarvam was too slow for) cannot be recorded by any web page, so those parts hold the worker's side only, and the receipt says so under each part; the agent's words are saved as text with the call either way. A phone call's recording (Twilio) holds both sides.
 
 *Design invariant.* The model only proposes fields. Validation, due dates and pause windows are plain code in `rules.py`, and the rules fill any gaps the model leaves. Nothing is guessed: only what was said is filled in, and the read-back lets the worker correct any single field. The LLM is asked only when the rules didn't get the answer, and gets 8 seconds (`LLM_TIMEOUT_SECONDS`; 2 on the phone line) before the rules take over. Sarvam's speech gets 6 seconds (`SARVAM_TIMEOUT_SECONDS`): past that the browser's own voice or recogniser carries on, so a slow network never leaves the caller in silence.
 
 ## Tests
 
-553 tests cover the extractor, every call path in this README, confused and “say again” answers in all four languages, the time limits on Sarvam and the LLM, the Twilio trial's step limit, the locked page without a PIN, the PDF generator, the HTTP API, the helper sign-in, the server's safety checks, the record book and check page, every deadline and letter, the phone line (driven by webhooks signed the way Twilio signs them, checked against Twilio's own SDK), and the four languages: the language lock, whole Telugu and Kannada calls, their papers and check page, and the phone line's language menu. They pass on Python 3.12 (the Docker image) and 3.13.
+586 tests cover the extractor, every call path in this README, confused and “say again” answers in all four languages, the time limits on Sarvam and the LLM, the Twilio trial's step limit, the locked page without a PIN, the PDF generator, the HTTP API, the helper sign-in, the server's safety checks, the record book and check page, every deadline and letter, the phone line (driven by webhooks signed the way Twilio signs them, checked against Twilio's own SDK), and the four languages: the language lock, whole Telugu and Kannada calls, their papers and check page, and the phone line's language menu. They pass on Python 3.12 (the Docker image) and 3.13.
 
 ```bash
 cd backend
@@ -310,7 +312,7 @@ pip install -r requirements.txt -c constraints.txt pytest
 # Extractor: numbers, dates, job cards, names, villages, yes/no in Hindi · Bhojpuri · Odia · Telugu · Kannada
 # Dialogue: every call path in this README, failure paths included
 # PDF generator + HTTP API + sign-in + server safety
-pytest -q                                      # 553 tests
+pytest -q                                      # 586 tests
 
 ```
 
@@ -362,6 +364,7 @@ All optional. Put them in a `.env` file next to `docker-compose.yml` (see `.env.
 | `PHONE_LANGUAGES` | `hi,od,te,kn` | The phone line's language menu, in key order (1 = the first). Odia appears only with a Sarvam key and `TWILIO_ACCOUNT_SID`, and not on a trial account. A number set up for one language can skip the menu: Voice URL `/phone/voice?lang=te` |
 | `PHONE_TTS` | `twilio` | `twilio` or `sarvam`: which voice speaks Hindi, Telugu and Kannada on the phone. Odia always uses Sarvam's |
 | `PHONE_RECORD` | `true` | Record the rest of a phone call after the caller says “haan” to consent |
+| `PHONE_TRIAL_KEY_SHA256` | — | Only for a Twilio trial console that leaves out `X-Twilio-Signature`, with `PHONE_TRIAL=true`, `TWILIO_ACCOUNT_SID` and an https `PUBLIC_URL`: the SHA-256 hex digest of a separate random key. The key itself goes only in the saved inbound webhook address (`/phone/voice?trial_key=...`); keep that address private. Each later step of such a call carries its own short-lived ticket |
 | `PHONE_TRIAL` | `auto` | Is the Twilio account a free trial? `auto` asks Twilio at start-up (needs `TWILIO_ACCOUNT_SID`; with no SID it counts as a trial). On a trial the agent ends a call politely by step `PHONE_MAX_STEPS`, before Twilio cuts it off at step 10, and Odia is not offered. `true` or `false` overrides |
 | `PHONE_MAX_STEPS` | `8` | On a trial, the step at which the agent ends the call with what it has: it saves an incomplete request (or keeps the receipt) and reads the receipt number twice. 3 to 9. A clean Hindi call takes 6 (one more with the language menu) |
 | `PHONE_LLM_TIMEOUT_SECONDS` · `PHONE_SARVAM_TIMEOUT_SECONDS` | `2` · `2.5` | On the phone line, Twilio waits only 5 seconds for each step of a trial call, so the LLM and Sarvam's voice get this long there (Odia speech-to-text twice Sarvam's); then the rules or Twilio's own voice carry on (advanced) |
@@ -470,12 +473,12 @@ Built into every call:
 | `/api/calls/{id}/language` · `/photo` · `/hangup` | The helper's language menu (`hi`, `od`, `te`, `kn`; a call never switches by itself) · job-card photo · hang up |
 | `GET /api/requests` | Receipts with the village summary and the SMS outbox |
 | `GET /api/requests/{id}/files/{file}` | `application.pdf`, `application.png`, `allowance.pdf`, `stamped`, `jobcard`, `audio-N` |
-| `POST /api/requests/{id}/audio` · `/stamped` | Call recording · stamped-copy photo |
+| `POST /api/requests/{id}/audio` · `/stamped` | Call recording, with an optional form field `agent_voice` (`recorded`, `partly` or `not_recorded`: is the agent's voice in this part; the receipt lists it as `audio_agent`) · stamped-copy photo |
 | `GET` · `PUT /api/settings` | Pause dates, contacts, caller ID, voice options |
 | `POST /api/stt` · `POST /api/tts` | Sarvam proxy (TTS voices only the agent's own lines) |
 | `GET /v/{id}` · `GET /api/verify/{id}` · `GET /api/book` | The public check page a QR code opens · the same check as JSON · the whole record book (fingerprints only) |
 | `GET /api/requests/{id}/qr.svg` · `POST /api/requests/{id}/tamper` | The receipt's QR code · demo only (`DEMO_TOOLS`): change the stored dates and change them back |
-| `PUT /api/requests/{id}/case` · `POST /api/requests/{id}/letters/{kind}` | Complaint dates, registration number, order, muster roll date, calls on/off (each change is sealed) · draft a letter: `grievance`, `escalation`, `appeal`, `wages` |
+| `PUT /api/requests/{id}/case` · `POST /api/requests/{id}/letters/{kind}` | Stamp or refusal date, complaint dates, registration number, district letter sent on (`escalation_sent_on`), order, appeal filed on (`appeal_filed_on`), muster roll date, wages, calls on/off (each change is sealed; a refused date comes back as a sentence saying why; `409` while the receipt is in the tamper demo) · draft a letter: `grievance`, `escalation`, `appeal`, `wages` and more |
 | `POST /phone/voice` · `/phone/lang` · `/phone/turn` · `/phone/status` · `/phone/recording` | Twilio's webhooks (signature checked, no sign-in). `/phone/voice?lang=te` skips the language menu |
 | `POST /api/phone/call` · `POST /api/requests/{id}/phone-call` · `GET /api/phone/live` | Call a worker back · a real check-in call · the live call panel |
 | `GET /api/health` | Health check |
@@ -519,6 +522,7 @@ India Runs on Voice is about building by talking, not typing.
 | Pause dates, union and block-office numbers are samples | Each state's notified pause dates and real contacts, and a check that requests reach official records |
 | One shared helper PIN (`HELPER_PIN`) | Separate accounts for each union and helper, with each one seeing only their own villages |
 | Calls in progress live in the app's memory, so a restart cuts them (the screen says so; saved receipts stay) | Call state in the database, so a restart or a second server doesn't drop a caller |
+| With the browser's own voice (no Sarvam key), a web call's recording holds only the worker's side: no web page can record that voice. The agent's words are kept as text, and the receipt says which parts have both voices | Sarvam's voice (both sides recorded) wherever there is a key |
 | Wispr Flow is not used at runtime | Wispr Flow's API as another speech engine, if we get access |
 
 ## Team

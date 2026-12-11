@@ -18,7 +18,7 @@ from .lexicon import (ALSO_WORDS, APP_OBJECT, AUTHORITY, CARD_WORDS, CONFUSED_PH
                       SELF_PRONOUNS, SENSITIVE, SLASH_WORDS, SPEAKING, STATE_CODES, STOP_FIRM, STOP_OBJECT, STOP_SOFT,
                       STOP_VERB, STOPWORDS, TO_PERSON, VILLAGE_WORDS, WEEK_UNIT_WORDS, YES_STRONG, YES_WEAK)
 from .normalize import Token, detect_script_language, key, stems, tokenize
-from .lexicon import HUNDRED, NEG_TAKE, NOT_WORDS, REFUSE_WORDS, TAKE_VERBS
+from .lexicon import DATE_WORDS, HUNDRED, NEG_TAKE, NOT_WORDS, REFUSE_WORDS, TAKE_VERBS
 from .lexicon import (HELD_AT, HELD_NOT, HELD_VERBS, HOLDER_ROLE, IN_WORDS, IS_WORDS, JOB_CARD_ANCHOR as _JC_ANCHOR,
                       RETURN_VERBS)
 from .numbers import is_number_token, parse_number_at, word_value
@@ -159,6 +159,33 @@ def _letters_of(t: Token) -> list[str] | None:
     return out or None
 
 
+def _date_or_duration_at(tokens: list[Token], j: int) -> bool:
+    """v1.7.0: is the number starting at tokens[j] a date ("15 जनवरी", "15 तारीख़") or a duration ("14 दिन")? Then
+    it is not part of the job card said just before it. STT drops the comma: "... बटा 112, पंद्रह जनवरी से" was read
+    as the card BH-07-003-021-004/11215 and the start date was lost."""
+    r = parse_number_at(tokens, j)
+    if not r:
+        return False
+    k = j + r[1]
+    if k >= len(tokens):
+        return False
+    nxt = tokens[k]
+    if _in(nxt.key, DAY_UNIT_WORDS) or nxt.key in WEEK_UNIT_WORDS or nxt.key in MONTH_UNIT_WORDS:
+        return True  # "14 दिन", "दो हफ़्ते"
+    if 1 <= r[0] <= 31 and (nxt.key in DATE_WORDS or month_of(nxt) is not None):
+        # "15 तारीख़", "15 जनवरी"; but not "17, ಜನವರಿ 15" (month first, as in Kannada): there the 17 ends the card
+        if nxt.key in DATE_WORDS:
+            return True
+        after = parse_number_at(tokens, k + 1)
+        if after is None:
+            return True
+        m = k + 1 + after[1]  # "15 ଜାନୁଆରୀରୁ 14 ଦିନ": the number after the month is a duration, so 15 is the date
+        unit = m < len(tokens) and (_in(tokens[m].key, DAY_UNIT_WORDS) or tokens[m].key in WEEK_UNIT_WORDS
+                                    or tokens[m].key in MONTH_UNIT_WORDS)
+        return bool(unit) or not 1 <= after[0] <= 31
+    return False
+
+
 def parse_job_card(tokens: list[Token], start: int, used: set[int]) -> tuple[str | None, str | None, list[int]]:
     """Parse a job card number from tokens[start:]. Returns (canonical|None, heard_text, span)."""
     units: list[tuple[str, str, int]] = []
@@ -169,6 +196,8 @@ def parse_job_card(tokens: list[Token], start: int, used: set[int]) -> tuple[str
         k = t.key
         if j in used:
             break
+        if units and any(u[0] in "DW" for u in units) and _date_or_duration_at(tokens, j):
+            break  # v1.7.0: the card has ended; a date or a duration follows
         if not units and k in JC_FILLER:
             j += 1
             continue
@@ -410,6 +439,31 @@ def has_conflicting_durations(text: str) -> bool:
             return True
         used.update(span)
     return False
+
+
+def durations_in(text: str, target: str | None = None) -> set[int]:
+    """v1.7.0: every duration said in this answer ("14 दिन", "दो हफ़्ते"; when the question was "how many days?",
+    a bare number too). An LLM's reading of the days must be one of these: a number nobody said (the 15 of
+    "15 जनवरी", or a number copied from the LLM's instructions) never becomes the duration."""
+    tokens = tokenize(text)
+    used: set[int] = set()
+    out: set[int] = set()
+    while True:
+        days, span = _find_days(tokens, used, None)
+        if not span:
+            break
+        out.add(days)
+        used.update(span)
+    if target == "days":
+        i = 0
+        while i < len(tokens):
+            r = parse_number_at(tokens, i) if i not in used else None
+            if r:
+                out.add(r[0])
+                i += r[1]
+            else:
+                i += 1
+    return out
 
 
 def _find_days(tokens: list[Token], used: set[int], target: str | None) -> tuple[int | None, list[int]]:

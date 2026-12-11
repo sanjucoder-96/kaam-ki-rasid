@@ -377,9 +377,9 @@ T: dict[str, dict[str, str]] = {
     },
     "grievance_drafted": {
         "hi": "शिकायत की चिट्ठी तैयार है और यूनियन को भेज दी गई। जमा होने के बाद, क़ानून के हिसाब से सात कामकाजी दिनों में "
-              "जाँच और पंद्रह दिन में हल होना चाहिए। हम {date} को फिर कॉल करेंगे।",
+              "जाँच और पंद्रह दिन में समाधान होना चाहिए। हम {date} को फिर कॉल करेंगे।",
         "roman": "Shikayat ki chitthi taiyaar hai aur union ko bhej di gayi. Jama hone ke baad, qanoon ke hisaab se saat "
-                 "kaamkaaji dinon mein jaanch aur pandrah din mein hal hona chahiye. Hum {date} ko phir call karenge.",
+                 "kaamkaaji dinon mein jaanch aur pandrah din mein samaadhaan hona chahiye. Hum {date} ko phir call karenge.",
         "en": "The complaint letter is ready and has been sent to the union. Once it is submitted, the law says it "
               "should be looked into within seven working days and resolved within fifteen days. We'll call again on "
               "{date}.",
@@ -402,9 +402,9 @@ T: dict[str, dict[str, str]] = {
     },
     "enquiry_no": {
         "hi": "क़ानून के हिसाब से शिकायत की जाँच सात कामकाजी दिनों में होनी चाहिए। यह दर्ज कर लिया गया कि ऐसा नहीं हुआ। "
-              "{date} तक हल न हो, तो शिकायत अपने-आप ऊपर के अधिकारी के पास जाती है। उस दिन हम फिर कॉल करेंगे।",
+              "{date} तक समाधान न हो, तो शिकायत अपने-आप ऊपर के अधिकारी के पास जाती है। उस दिन हम फिर कॉल करेंगे।",
         "roman": "Qanoon ke hisaab se shikayat ki jaanch saat kaamkaaji dinon mein honi chahiye. Yeh darj kar liya gaya "
-                 "ki aisa nahi hua. {date} tak hal na ho, to shikayat apne-aap upar ke adhikari ke paas jaati hai. Us "
+                 "ki aisa nahi hua. {date} tak samaadhaan na ho, to shikayat apne-aap upar ke adhikari ke paas jaati hai. Us "
                  "din hum phir call karenge.",
         "en": "The law says a complaint should be looked into within seven working days. We've noted that this "
               "didn't happen. If it isn't resolved by {date}, the complaint goes to the next higher officer by "
@@ -413,10 +413,10 @@ T: dict[str, dict[str, str]] = {
               "ସମାଧାନ ନ ହେଲେ, ଅଭିଯୋଗ ନିଜେ ଉପର ଅଧିକାରୀଙ୍କ ପାଖକୁ ଯାଏ। ସେଦିନ ଆମେ ପୁଣି କଲ୍ କରିବୁ।",
     },
     "resolve_no": {
-        "hi": "पंद्रह दिन में हल नहीं हुआ, इसलिए क़ानून के हिसाब से शिकायत ज़िले के स्तर पर जानी चाहिए। हमने ज़िला "
+        "hi": "पंद्रह दिन में समाधान नहीं हुआ, इसलिए क़ानून के हिसाब से शिकायत ज़िले के स्तर पर जानी चाहिए। हमने ज़िला "
               "कार्यक्रम समन्वयक के नाम चिट्ठी का मसौदा बना दिया है; यूनियन उसे भेजने में मदद करेगी। आप ज़िले के "
               "लोकपाल से भी शिकायत कर सकते हैं।",
-        "roman": "Pandrah din mein hal nahi hua, isliye qanoon ke hisaab se shikayat zile ke star par jaani chahiye. "
+        "roman": "Pandrah din mein samaadhaan nahi hua, isliye qanoon ke hisaab se shikayat zile ke star par jaani chahiye. "
                  "Humne zila karyakram samanvayak ke naam chitthi ka masauda bana diya hai; union use bhejne mein "
                  "madad karegi. Aap zile ke lokpal se bhi shikayat kar sakte hain.",
         "en": "It wasn't resolved in fifteen days, so under the law the complaint should go up to the district "
@@ -431,6 +431,35 @@ T: dict[str, dict[str, str]] = {
         "roman": "Theek hai. Qanoon mein {date} tak ka samay hai. Us din hum phir call karenge.",
         "en": "Okay. The law allows until {date}. We'll call again that day.",
         "od": "ଠିକ୍ ଅଛି। ଆଇନରେ {date} ପର୍ଯ୍ୟନ୍ତ ସମୟ ଅଛି। ସେଦିନ ଆମେ ପୁଣି କଲ୍ କରିବୁ।",
+    },
+    # v1.7.0: before a deadline, say WHICH deadline: giving work, paying wages, or the complaint's two clocks
+    "still_time_work": {
+        "hi": "ठीक है। काम देने की आख़िरी तारीख़ {date} है। उस दिन हम फिर कॉल करेंगे।",
+        "roman": "Theek hai. Kaam dene ki aakhri tareekh {date} hai. Us din hum phir call karenge.",
+        "en": "Okay. The last date to give you work is {date}. We'll call again that day.",
+        "od": "ଠିକ୍ ଅଛି। କାମ ଦେବାର ଶେଷ ତାରିଖ {date}। ସେଦିନ ଆମେ ପୁଣି କଲ୍ କରିବୁ।",
+    },
+    "still_time_wages": {
+        "hi": "ठीक है। मज़दूरी के भुगतान की आख़िरी तारीख़ {date} है, यानी मस्टर रोल बंद होने के 15 दिन बाद। यह काम "
+              "देने की आख़िरी तारीख़ से अलग है। उस दिन हम फिर कॉल करेंगे।",
+        "roman": "Theek hai. Mazdoori ke bhugtaan ki aakhri tareekh {date} hai, yaani muster roll band hone ke 15 din "
+                 "baad. Yeh kaam dene ki aakhri tareekh se alag hai. Us din hum phir call karenge.",
+        "en": "Okay. The last date to pay your wages is {date}, 15 days after the muster roll closed. This is "
+              "separate from the last date to give work. We'll call again that day.",
+        "od": "ଠିକ୍ ଅଛି। ମଜୁରି ପୈଠର ଶେଷ ତାରିଖ {date}, ଅର୍ଥାତ୍ ମଷ୍ଟର ରୋଲ୍ ବନ୍ଦ ହେବାର 15 ଦିନ ପରେ। ଏହା କାମ ଦେବାର ଶେଷ "
+              "ତାରିଖଠାରୁ ଅଲଗା। ସେଦିନ ଆମେ ପୁଣି କଲ୍ କରିବୁ।",
+    },
+    "still_time_enquiry": {
+        "hi": "ठीक है। शिकायत की जाँच की आख़िरी तारीख़ {date} है। उस दिन हम फिर कॉल करेंगे।",
+        "roman": "Theek hai. Shikayat ki jaanch ki aakhri tareekh {date} hai. Us din hum phir call karenge.",
+        "en": "Okay. The last date to look into your complaint is {date}. We'll call again that day.",
+        "od": "ଠିକ୍ ଅଛି। ଅଭିଯୋଗ ଯାଞ୍ଚର ଶେଷ ତାରିଖ {date}। ସେଦିନ ଆମେ ପୁଣି କଲ୍ କରିବୁ।",
+    },
+    "still_time_resolve": {
+        "hi": "ठीक है। शिकायत के समाधान की आख़िरी तारीख़ {date} है। उस दिन हम फिर कॉल करेंगे।",
+        "roman": "Theek hai. Shikayat ke samaadhaan ki aakhri tareekh {date} hai. Us din hum phir call karenge.",
+        "en": "Okay. The last date to resolve your complaint is {date}. We'll call again that day.",
+        "od": "ଠିକ୍ ଅଛି। ଅଭିଯୋଗ ସମାଧାନର ଶେଷ ତାରିଖ {date}। ସେଦିନ ଆମେ ପୁଣି କଲ୍ କରିବୁ।",
     },
     "wages_no": {
         "hi": "क़ानून के हिसाब से मज़दूरी मस्टर रोल बंद होने के पंद्रह दिन में मिलनी चाहिए। सोलहवें दिन के बाद हर दिन की "
@@ -527,17 +556,20 @@ T: dict[str, dict[str, str]] = {
         "en": "Understood, the money hasn't come. First tell me: did you get work? Say yes or no.",
         "od": "ବୁଝିଲୁ, ଟଙ୍କା ଆସିନାହିଁ। ପ୍ରଥମେ କୁହନ୍ତୁ: ଆପଣଙ୍କୁ କାମ ମିଳିଲା କି? ହଁ କିମ୍ବା ନା କୁହନ୍ତୁ।",
     },
-    "wages_noted": {
-        "hi": "मज़दूरी मस्टर रोल बंद होने के 15 दिन में मिलनी चाहिए, देर होने पर हर्जाना भी बनता है। हमने नोट कर लिया है कि "
-              "पैसा नहीं आया। यूनियन के साथी मस्टर रोल की तारीख़ जोड़कर मज़दूरी में देरी की शिकायत तैयार करेंगे।",
-        "roman": "Mazdoori muster roll band hone ke 15 din mein milni chahiye, der hone par harjana bhi banta hai. Humne "
-                 "note kar liya hai ki paisa nahi aaya. Union ke saathi muster roll ki tareekh jodkar mazdoori mein "
-                 "deri ki shikayat taiyaar karenge.",
-        "en": "Wages must be paid within 15 days of the muster roll closing, and a delay earns compensation. We've "
-              "noted that the money hasn't come. A union volunteer will add the muster roll date and prepare a "
-              "wage-delay claim.",
-        "od": "ମଷ୍ଟର ରୋଲ୍ ବନ୍ଦ ହେବାର 15 ଦିନ ଭିତରେ ମଜୁରି ମିଳିବା କଥା, ଡେରି ହେଲେ କ୍ଷତିପୂରଣ ମଧ୍ୟ ମିଳେ। ଟଙ୍କା ଆସିନାହିଁ ବୋଲି "
-              "ଆମେ ନୋଟ୍ କରିଛୁ। ସଂଘର ସାଥୀ ମଷ୍ଟର ରୋଲ୍ ତାରିଖ ଯୋଡ଼ି ମଜୁରି ଡେରି ଅଭିଯୋଗ ପ୍ରସ୍ତୁତ କରିବେ।",
+    "wages_noted": {  # v1.7.0: the wage deadline is named apart from the deadline to give work
+        "hi": "मज़दूरी के भुगतान की समय-सीमा काम देने की समय-सीमा से अलग है: मज़दूरी मस्टर रोल बंद होने के 15 दिन के "
+              "अंदर मिलनी चाहिए, देर होने पर मुआवज़ा भी बनता है। हमने नोट कर लिया है कि पैसा नहीं आया। यूनियन के साथी "
+              "मस्टर रोल की तारीख़ जोड़कर बकाया मज़दूरी की शिकायत तैयार करेंगे।",
+        "roman": "Mazdoori ke bhugtaan ki samay-seema kaam dene ki samay-seema se alag hai: mazdoori muster roll band "
+                 "hone ke 15 din ke andar milni chahiye, der hone par muaavza bhi banta hai. Humne note kar liya hai "
+                 "ki paisa nahi aaya. Union ke saathi muster roll ki tareekh jodkar bakaya mazdoori ki shikayat "
+                 "taiyaar karenge.",
+        "en": "The deadline to pay wages is separate from the deadline to give work: wages must be paid within 15 "
+              "days of the muster roll closing, and a delay earns compensation. We've noted that the money hasn't "
+              "come. A union volunteer will add the muster roll date and prepare an unpaid-wages complaint.",
+        "od": "ମଜୁରି ପୈଠର ସମୟସୀମା କାମ ଦେବାର ସମୟସୀମାଠାରୁ ଅଲଗା: ମଷ୍ଟର ରୋଲ୍ ବନ୍ଦ ହେବାର 15 ଦିନ ଭିତରେ ମଜୁରି ମିଳିବା "
+              "କଥା, ଡେରି ହେଲେ କ୍ଷତିପୂରଣ ମଧ୍ୟ ମିଳେ। ଟଙ୍କା ଆସିନାହିଁ ବୋଲି ଆମେ ନୋଟ୍ କରିଛୁ। ସଂଘର ସାଥୀ ମଷ୍ଟର ରୋଲ୍ ତାରିଖ "
+              "ଯୋଡ଼ି ବାକି ମଜୁରି ଅଭିଯୋଗ ପ୍ରସ୍ତୁତ କରିବେ।",
     },
     # v1.5.0, phone line on a Twilio trial: Twilio cuts a call off at its 10th step, so the call ends first, in words
     "steps_end_saved": {

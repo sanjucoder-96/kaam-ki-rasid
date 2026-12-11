@@ -1,5 +1,65 @@
 # Changes for the final round
 
+## Version 1.7.0 (11 Dec 2026): Sandeep's test findings, and the agent's voice in the call recording
+
+Built on `main` of 10 Dec, which it includes: 1.6.1 plus two commits (the Twilio trial-console set-up, and the allocation-deadline, wage-draft and extraction fixes). Each finding was reproduced with fresh fictional workers before it was changed. 586 tests pass (556 on `main`) on Python 3.12 and 3.13, and the browser suites pass in headless Chrome (the 1.6.0 and 1.6.1 ones with their demo dates moved a day for `main`'s deadline rule), with a new check that plays back a saved call recording.
+
+### 1. The stamp date, and dates that disagreed
+
+- **A stamp date saves.** On a fresh receipt (call 13 Dec 2026, start 15 Jan 2027) a stamp date of 24 December saves, the allocation deadline becomes 30 January 2027, the sealed PDF and its QR check stay unchanged and green, and the record book gains one sealed line. The 400 is the check that a stamp can't be dated before the day the receipt was made, so KKR-0002's saved made-at date must have been later than 24 December, most likely because it was made while `DEMO_TODAY` was set later. The tamper demo, which moves the made-at date and the deadline two days on purpose, is what turns the QR red and shows 1 February instead of 30 January.
+- **The tamper demo can no longer be mistaken for a real record.** While a receipt is in the tamper demo, saving a stamp or case date, a check-in call, adding a card and drafting a letter are refused (409) with the sentence “This receipt is in the tamper demo … Press ‘Undo the change’ on this receipt first”. The receipt card shows the moved dates next to the sealed ones.
+- **A refused save says why and keeps what was typed.** Before, the field went blank. Now the typed date stays and the reason shows under it, e.g. “The stamp date (12 December 2026) is before this receipt was made (13 December 2026). Enter a date on or after 13 December 2026.”
+- **Three labelled dates.** The application section shows the requested start, the official receipt (stamp) date and the allocation deadline (provisional until the stamp date is entered), with the rule in one sentence: 15 days from the later of the receipt date and the requested start. The note under the deadline in the PDF now states the same rule; it still described the old one. Clearing the stamp date makes the deadline provisional again.
+
+### 2. An unpaid-wages complaint opened under an older worker
+
+- **The call updates the right case.** With two fresh workers (different names and cards), “काम मिला लेकिन मज़दूरी नहीं मिली” on the second worker's check-in updates the second case, and its unpaid-wages PDF names that worker and receipt; the work-demand PDF stays separately downloadable. The no-work path still drafts the unemployment allowance application.
+- **What could open the older case:** the dashboard listed receipts by their saved made-at time, which the tamper demo moves, so an older tampered receipt could sit above a newer one; a returning caller's receipt was picked the same way. Both now go by receipt number (newest first, samples last). The check-in screen and the list of drafts now say which receipt and worker they belong to.
+- Unknown wage amounts and dates print as a blank for the union to fill in.
+
+### 3. 14 days printed as 15, and a different job-card number
+
+- **The job-card reader swallowed the next number.** “… बटा 112, 15 जनवरी से 14 दिन” was read as card …/11215 with no start date, and the same happened in Odia, Telugu and Kannada. A number followed by a month, or by days or weeks, now ends the card.
+- **The LLM can't turn a date into the days.** Sarvam-105b or Groq can no longer replace the requested days with a number that wasn't said as a duration (the 15 of “15 January”), and its instructions no longer use 15 days as the example.
+- **Every paper prints the confirmed days.** “Days of work asked for” is a row in the application, the block-office application and every letter, the refusal letter included (it printed none). The deadline is labelled as the legal deadline, so its “15 days” isn't read as the days asked for.
+- The original PDF's deadline and voice-proof sections render once (checked).
+
+### 4. Wage compensation and spoken deadlines
+
+- **₹16.74 for 9 days is what the law gives.** Sch. II para 6(1): 0.05% of the unpaid wages per day of delay “beyond the sixteenth day of closure of muster roll”. Closure 31 Dec 2026 and complaint 25 Jan 2027 make 17 to 25 January, 9 days: ₹3,720 × 0.05% × 9 = ₹16.74. ₹18.60 would also count 16 January. The amount is unchanged and now labelled “Estimated compensation (so far)”, with its working and dates: “9 days (17 January 2027 to 25 January 2027)”, “₹16.74 (9 days × ₹1.86 a day, that is 0.05% of the unpaid wages a day)”.
+- **Each spoken deadline says which deadline it is:** the last date to give work, to pay wages (“this is separate from the last date to give work”), to look into a complaint, or to resolve it. After “wages didn't come” the agent says the wage deadline is separate from the deadline to give work.
+
+### 5. Complaint and appeal screens
+
+- **District letter:** “Draft prepared for the district, not sent yet” until a new date, *District letter sent on*, is entered; then “Sent to the district”. A send date before the draft is refused.
+- **Appeal:** a letter is never dated before the order it appeals. With demo tools on it is dated on the latest date it quotes; with them off, an order dated in the future is refused. An order dated before the complaint is refused. The appeal shows its filing deadline (45 days from the order, Sch. I 28(j)) and, once the new *Appeal filed on* date is entered, its decision deadline (30 days from filing, 28(k)).
+- **“Plough”:** Hindi “हल” (which also means plough) is now “समाधान” wherever it meant a complaint's resolution (timeline, letters, spoken lines), and Kannada “ಪರಿಹಾರ” (also used for compensation) is now “ಇತ್ಯರ್ಥ”. The timeline labels are marked so that the browser's page translation leaves them alone.
+- **Registration number:** the office gives it when the complaint is filed (Grievance Rules r. 4(4)). Until the union enters it, letters print a labelled blank. Once entered, the district, appeal and Ombudsperson letters already drafted are drafted again with it.
+
+### The call recording now has the agent's voice in it
+
+- **Why it was missing.** The web call recorded the microphone alone. Sarvam's voice played from an audio element outside the recording, and the microphone's echo cancellation removes the loudspeaker's sound on purpose.
+- **Now**, with Sarvam's voice, the page mixes the microphone and each of the agent's lines into the recording and still plays them on the loudspeaker. Checked in Chrome by playing back the saved file: every agent line spoken before the receipt is in it (a test tone standing in for Sarvam's voice), and so is the microphone; in the previous build's recording there is none of the agent.
+- **The browser's own voice can't be recorded** by any web page (it is the voice with no Sarvam key, or for a line Sarvam was too slow for). Those parts hold the worker's side only, as before, and the receipt now says so under each part. The agent's words are saved as text with the call either way.
+- **Phone calls** were already recorded with both sides by Twilio (the caller, and the agent's `<Say>`/`<Play>`); the app now asks for both tracks by name.
+
+### API
+
+- `PUT /api/requests/{id}/case`: new `escalation_sent_on` and `appeal_filed_on`. `409` while a receipt is in the tamper demo (also for check-in calls, adding a card and drafting letters).
+- `POST /api/requests/{id}/audio`: optional form field `agent_voice` (`recorded`, `partly`, `not_recorded`). A receipt lists one per part as `audio_agent` (phone recordings: `recorded`), and now also shows `due_date_sealed`, `created_at_sealed` and `demo_tampered`.
+
+### Configuration
+
+Nothing new in 1.7.0. From `main` and now also in the README table: `PHONE_TRIAL_KEY_SHA256` (a Twilio trial console that sends no signature), and Groq through `LLM_PROVIDER=openai` with `LLM_BASE_URL=https://api.groq.com/openai/v1`.
+
+### Upgrading from 1.6.1 or `main`
+
+Unzip `kaam-ki-rasid-final-v7.zip` into a new folder (keep the old ones), copy your `.env` into it, run `docker compose up -d --build --force-recreate`, then press Ctrl+Shift+R once in Chrome. Saved receipts keep working; a receipt left in the tamper demo needs *Undo the change* before it can be edited.
+
+### Not tested
+
+A live Twilio call; live Sarvam and Groq (stand-ins only); the recording on a real laptop's microphone and speakers (checked with Chrome's test microphone and a test tone); the new Odia, Telugu and Kannada lines with a native speaker ([docs/native-review-te-kn.md](docs/native-review-te-kn.md), section 0).
+
 ## Version 1.6.1 (9 Dec 2026): a letter to the Ombudsperson never says "no work by" a date still to come
 
 Built on 1.6.0, which it includes. One fix found in the worker-scenario walkthrough the same evening, and two found while fixing it. 553 tests pass (541 in 1.6.0) on Python 3.12 and 3.13.

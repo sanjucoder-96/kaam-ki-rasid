@@ -948,3 +948,12 @@ input[type="range"] { width: 100%; accent-color: var(--ink); }
   border-radius: 14px; color: var(--ink); line-height: 1.5; }
 .remote-locked h1 { margin: 0 0 12px; font-size: 24px; }
 .remote-locked code { font-family: var(--mono); font-size: .92em; }
+
+/* v1.7.0: a refused save keeps the typed date and says why; the application's three dates */
+.case-error { flex-basis: 100%; margin: 4px 0 0; padding: 6px 8px; border-radius: 6px; background: #fdecec; color: #8a1c1c; font-weight: 600; }
+.case-dates { margin: 8px 0 0; line-height: 1.5; color: var(--ink-2); }
+.case-dates small { color: var(--ink-3); }
+.checkin-who { margin: 2px 0 6px; font-size: 14px; }
+
+/* v1.7.0: whether the agent's voice is in a call recording part */
+.recs .rec-note { margin: 2px 0 10px; font-size: 12px; line-height: 1.4; color: var(--ink-3); }

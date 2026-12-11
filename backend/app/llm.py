@@ -36,8 +36,9 @@ Return ONLY a JSON object with exactly these keys:
 - "days": integer number of days of work wanted ("chaudah", "fourteen", "పద్నాలుగు", "ಹದಿನಾಲ್ಕು", "14" are all
   14); null if not said.
 
-Extract only the CURRENT work request. Ignore past jobs, unrelated conversation and superseded quantities.
-For "पिछली बार दस दिन ... इस बार पंद्रह दिन" the requested duration is 15.
+Extract only the CURRENT work request. Ignore past jobs, unrelated conversation and superseded quantities: for
+"last time N days ... this time M days" the requested duration is M. A number that is part of a date ("15 जनवरी",
+"15th January") is never the number of days.
 Never return job-card identifiers. Never guess missing or ambiguous details; use null or []."""
 
 WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]

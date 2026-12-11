@@ -1,6 +1,6 @@
-import { api, uploadFile } from './api.js?v=1.6.1';
-import { Voice, support } from './voice.js?v=1.6.1';
-import { t, lang as uiLang, HTML_LANG } from './i18n.js?v=1.6.1';  // v4-lang
+import { api, uploadFile } from './api.js?v=1.7.0';
+import { Voice, support } from './voice.js?v=1.7.0';
+import { t, lang as uiLang, HTML_LANG } from './i18n.js?v=1.7.0';  // v4-lang
 
 // ------------------------------------------------------------ helpers
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -39,10 +39,11 @@ const STEP_LABEL = {
   allowance: ['भत्ता', 'Allowance paid by'],
   grievance: ['शिकायत', 'Complaint filed'],
   enquiry: ['जाँच', 'Enquiry · 7 working days'],
-  resolve: ['हल', 'Resolved · 15 days'],
-  escalated: ['ज़िला स्तर', 'Sent to the district'],
+  resolve: ['समाधान', 'Complaint resolved by · 15 days'],
+  escalated: ['ज़िला स्तर', 'District letter'],  // v1.7.0: "Draft prepared" until the dispatch is recorded (stepEn)
   order: ['आदेश', 'Order on it'],
-  appeal: ['अपील', 'Appeal by · 45 days'],
+  appeal: ['अपील', 'Appeal filing deadline · 45 days'],
+  appeal_decision: ['अपील पर फ़ैसला', 'Appeal decision due · 30 days'],
   wages: ['मज़दूरी', 'Wages by · 15 days'],
 };
 const STEP_MARK = { done: '✓', late: '!', next: '', later: '' };
@@ -483,6 +484,7 @@ async function startCall({ kind = 'request', requestId = null, which = null, jum
   }, 500);
   if (kind === 'checkin' && resp.request) {
     $('#receipt-slot').innerHTML = `<p class="eyebrow">Simulated check-in call · ${esc(CHECKIN_LABEL[which] || which)} · ${esc(resp.request.id)}</p>
+      <p class="checkin-who"><b>${esc(resp.request.id)}</b> · <span lang="${HTML_LANG[uiLang(resp.request.lang)]}">${namesText(resp.request.names, false)}</span> · job card <span class="mono">${esc(resp.request.job_card || '—')}</span></p>
       ${resp.demo_date ? `<p class="demo-note"><span class="tag tag-warn">demo</span> This call acts as if today were <b>${esc(fmtDateEn(resp.demo_date))}</b>, the deadline for this step. Answers are saved marked as a demo.</p>` : ''}`;
   }
   await handle(resp);
@@ -770,11 +772,13 @@ async function onPhoto(e) {
 
 async function checkpointAudio(rid) {
   const blob = await voice.stopRecording();
+  const agent = voice.lastAgentVoice;  // v1.7.0: is the agent's voice in this part? (read before the next part starts)
   if (!S.ended) voice.startRecording();
   if (!blob) return;
   try {
     const ext = blob.type.includes('mp4') ? 'm4a' : (blob.type.includes('ogg') ? 'ogg' : 'webm');
-    const rec = await uploadFile(`/api/requests/${rid}/audio`, new File([blob], `call.${ext}`, { type: blob.type }));
+    const rec = await uploadFile(`/api/requests/${rid}/audio`, new File([blob], `call.${ext}`, { type: blob.type }),
+      agent ? { agent_voice: agent } : {});
     S.request = rec;
   } catch { /* the receipt is saved even if the audio upload fails */ }
 }
@@ -799,10 +803,12 @@ async function finishCall(resp) {
     voice.stopRecordingDiscard();
   } else if (S.rid && S.kind === 'request') {
     const blob = await voice.stopRecording();
+    const agent = voice.lastAgentVoice;
     if (blob) {
       try {
         const ext = blob.type.includes('mp4') ? 'm4a' : (blob.type.includes('ogg') ? 'ogg' : 'webm');
-        await uploadFile(`/api/requests/${S.rid}/audio`, new File([blob], `call-end.${ext}`, { type: blob.type }));
+        await uploadFile(`/api/requests/${S.rid}/audio`, new File([blob], `call-end.${ext}`, { type: blob.type }),
+          agent ? { agent_voice: agent } : {});
       } catch { /* ignore */ }
     }
   } else {
@@ -837,7 +843,8 @@ function draftedHTML(resp) {
   for (const [k, url] of Object.entries(S.drafted.letters)) docs.push([url, ...letterName(k, S.lang)]);
   let html = '';
   if (docs.length) {
-    html += `<div class="empty-state drafted"><b>${inLang(t(S.lang, 'drafted'), S.lang)} · Drafted in this call</b><ul>${docs.map(([u, local, en]) => `<li><a href="${esc(u)}" target="_blank" rel="noopener">${ic('doc')} ${inLang(local, S.lang)} · ${esc(en)}</a></li>`).join('')}</ul>
+    const who = S.request ? ` · for ${esc(S.request.id)}, ${namesText(S.request.names, false)}` : '';
+    html += `<div class="empty-state drafted"><b>${inLang(t(S.lang, 'drafted'), S.lang)} · Drafted in this call${who}</b><ul>${docs.map(([u, local, en]) => `<li><a href="${esc(u)}" target="_blank" rel="noopener">${ic('doc')} ${inLang(local, S.lang)} · ${esc(en)}</a></li>`).join('')}</ul>
       <p class="small">Drafts for the union to check before anything is sent. The union and block office contacts were given; no money was promised.</p></div>`;
   }
   if (resp.calls_stopped) html += `<div class="empty-state">${ic('bell-off')} The worker asked for no more calls. Nothing else changed: the receipt stays as it is.</div>`;
@@ -845,15 +852,23 @@ function draftedHTML(resp) {
 }
 
 // ------------------------------------------------------------ the Act's clocks
+// v1.7.0: a drafted letter is not a sent one, and an appeal's filing deadline is not its decision deadline
+function stepEn(st) {
+  if (st.key === 'escalated') return st.sent ? 'Sent to the district' : 'Draft prepared for the district · not sent yet';
+  if (st.key === 'appeal') return st.filed_on ? `Appeal filed ${fmtDateShort(st.filed_on)} · filing deadline (45 days)`
+    : `${st.drafted ? 'Appeal drafted · ' : ''}Appeal filing deadline · 45 days from the order`;
+  return (STEP_LABEL[st.key] || [st.key, st.key])[1];
+}
+
 function timelineHTML(r, min = 3) {
   const steps = r.steps || [];
   if (steps.length < min) return '';
   return `<ol class="steps" aria-label="Deadlines in the Act">${steps.map((st) => {
-    const en = (STEP_LABEL[st.key] || [st.key, st.key])[1];
+    const en = stepEn(st);
     const hi = STEP_LABEL[st.key] ? t(r.lang, `s_${st.key}`) : st.key;  // v4-lang: the receipt's language
     const extra = st.key === 'grievance' && st.reg_no ? ` · ${esc(st.reg_no)}` : (st.estimated ? ' · est.' : '');
     return `<li class="st st-${esc(st.state)}" title="${esc(st.law || '')}"><span class="st-dot" aria-hidden="true">${STEP_MARK[st.state] || ''}</span>
-      <b lang="${HTML_LANG[uiLang(r.lang)]}">${esc(hi)}</b><small>${esc(en)}</small><span class="st-date">${esc(fmtDateShort(st.date))}${extra}</span>
+      <b lang="${HTML_LANG[uiLang(r.lang)]}" translate="no">${esc(hi)}</b><small>${esc(en)}</small><span class="st-date">${esc(fmtDateShort(st.date))}${extra}</span>
       <span class="sr-only">${{ done: 'done', late: 'deadline missed', next: 'next', later: 'later' }[st.state] || ''}</span></li>`;
   }).join('')}</ol>`;
 }
@@ -882,12 +897,18 @@ function applicationHTML(r) {
   const state = st ? `official receipt date ${fmtDateShort(st)}`
     : ref ? `refused ${fmtDateShort(ref)}${c.refused.via === 'voice' ? ' (said on a check-in call)' : ''}`
       : 'not stamped yet · due date provisional';
+  // v1.7.0: the requested start, the official receipt date and the allocation deadline, labelled apart
+  const dates = `<p class="case-dates small">Requested start: <b>${r.start_date ? esc(fmtDateEn(r.start_date)) : '—'}</b>
+    · Official receipt (stamp) date: <b>${st ? esc(fmtDateEn(st)) : 'not entered yet'}</b>
+    · Allocation deadline: <b>${r.due_date ? esc(fmtDateEn(r.due_date)) : '—'}</b>${r.due_provisional ? ' (provisional)' : ''}
+    <br><small>The deadline is 15 days after the later of the official receipt date and the requested start (Sec. 11(1)).</small></p>`;
   // v1.6.1: before the due date the letter to the Ombudsperson is about a refusal (nothing is late yet)
   const late = !workGiven && (r.display_status === 'overdue' || ref ||
     (c.grievance?.filed_on && r.days_left != null && r.days_left < 0));
   return `<details class="case-form"${ref && !st ? ' open' : ''}><summary>Application at the panchayat <small>${esc(state)}</small></summary>
+    ${dates}
     <form data-case="${esc(r.id)}">
-      ${field('Dated receipt (stamp) on', 'stamped_on', st)}${field('Refused on', 'refused_on', ref)}
+      ${field('Official receipt (stamp) date', 'stamped_on', st)}${field('Refused on', 'refused_on', ref)}
       <button class="btn btn-ink btn-sm" type="submit">Save</button>
       ${ref && !workGiven ? `<button class="btn btn-line btn-sm" type="button" data-letter="refusal" data-rid="${esc(r.id)}">Draft block-office application + refusal complaint</button>` : ''}
       ${late ? `<button class="btn btn-line btn-sm" type="button" data-letter="ombudsperson" data-rid="${esc(r.id)}">Draft letter to the Ombudsperson</button>` : ''}
@@ -912,7 +933,15 @@ function caseHTML(r) {
       ${g.filed_on ? `<button class="btn btn-line btn-sm" type="button" data-letter="grievance" data-rid="${esc(r.id)}">Redraft complaint</button>` : ''}
       ${c.order?.on ? `<button class="btn btn-line btn-sm" type="button" data-letter="appeal" data-rid="${esc(r.id)}">Draft appeal</button>` : ''}
       ${work && c.wages?.reported_unpaid_on && !c.wages_paid_on ? `<button class="btn btn-line btn-sm" type="button" data-letter="wages" data-rid="${esc(r.id)}">Update unpaid-wages draft</button>` : ''}
-    </form></details>` : '';
+    </form>
+    ${!work && (c.escalation?.drafted_on || c.order?.on) ? `<form data-case="${esc(r.id)}">
+      ${c.escalation?.drafted_on ? field('District letter sent on', 'escalation_sent_on', c.escalation.sent_on) : ''}
+      ${c.order?.on ? field('Appeal filed on', 'appeal_filed_on', c.appeal?.filed_on) : ''}
+      <button class="btn btn-ink btn-sm" type="submit">Save</button>
+      <small class="muted">The district letter shows as "Draft prepared" until you enter the day it was sent. An appeal is due 45 days after the order; the appeal must be decided 30 days after it is filed.</small>
+    </form>` : ''}
+    ${g.filed_on && !g.reg_no ? '<p class="small muted">The registration number is given by the office when the complaint is submitted. Enter it above: letters already drafted are drafted again with it.</p>' : ''}
+    </details>` : '';
   const stopped = r.calls_stopped ? `<p class="calls-stopped">${ic('bell-off')} The worker asked for no more calls on this receipt.
     <button class="btn btn-line btn-sm" type="button" data-allow="${esc(r.id)}">Worker asked to resume calls</button></p>` : '';
   return `${stopped}${links ? `<div class="letters">${links}</div>` : ''}${applicationHTML(r)}${form}`;
@@ -927,10 +956,20 @@ async function saveCase(form) {
     body[i.name] = v || null;
   });
   if (!Object.keys(body).length) { toast('Nothing changed.'); return; }
+  form.querySelector('.case-error')?.remove();
   try {
     await api(`/api/requests/${form.dataset.case}/case`, { method: 'PUT', body });
     toast('Saved. The deadlines now run from these dates.');
-  } catch (err) { toast(err.message, true); }
+  } catch (err) {
+    // v1.7.0: keep what was typed (the page is not reloaded) and say why, next to the form, until the next try
+    toast(err.message, true);
+    const msg = document.createElement('p');
+    msg.className = 'case-error';
+    msg.setAttribute('role', 'alert');
+    msg.textContent = `Not saved: ${err.message}`;
+    form.append(msg);
+    return;
+  }
   loadDash();
 }
 
@@ -1094,17 +1133,23 @@ function receiptHTML(r, { live }) {
         </div>` : ''}
         ${r.urls?.stamped_photo ? `<div class="stamped-ok"><img src="${esc(r.urls.stamped_photo)}" alt="">✓ ${L('stamped_saved')} · stamped copy saved</div>` : ''}
         ${incomplete && !r.card_held ? '' : `<p class="union-line">${r.shared_with_union ? `${ic('send')} Copy shared with the workers’ union.` : (live ? 'Union copy: waiting for your answer…' : 'Union copy: not shared.')}</p>`}
-        ${recsHTML(r.urls?.audio)}
+        ${recsHTML(r.urls?.audio, r.audio_agent)}
       </div>
     </div>
   </article>`;
 }
 
 // Call recordings, folded away (the browser's audio player is big and grey).
-function recsHTML(urls) {
+// v1.7.0: each part says whether the agent's voice is in it (the browser's own voice cannot be recorded by a web page).
+const AGENT_IN_REC = {
+  recorded: 'Both voices: the worker and the agent.',
+  partly: 'The worker, and the agent’s Sarvam lines. Lines read in the browser’s own voice are not in the audio (a web page cannot record that voice); their words are saved as text with the call.',
+  not_recorded: 'The worker’s voice only: the agent spoke in the browser’s own voice, which a web page cannot record. The agent’s words are saved as text with the call. Set SARVAM_API_KEY to record both voices.',
+};
+function recsHTML(urls, agents = []) {
   if (!urls || !urls.length) return '';
   return `<details class="recs"><summary>${ic('play')} Call recording · ${urls.length} part${urls.length === 1 ? '' : 's'}</summary>
-    ${urls.map((u) => `<audio controls preload="none" src="${esc(u)}"></audio>`).join('')}</details>`;
+    ${urls.map((u, i) => `<audio controls preload="none" src="${esc(u)}"></audio>${AGENT_IN_REC[agents?.[i]] ? `<p class="rec-note">${esc(AGENT_IN_REC[agents[i]])}</p>` : ''}`).join('')}</details>`;
 }
 
 // A receipt from a call has a line in the record book: show its QR code and fingerprint.
@@ -1265,7 +1310,8 @@ function reqCard(r) {
       <div><dt>Official application receipt</dt><dd>${r.application_received_on ? esc(fmtDateEn(r.application_received_on)) : 'Awaiting date'}</dd></div>
       <div><dt>${r.due_provisional ? 'Provisional allocation deadline' : 'Statutory allocation deadline'}</dt><dd>${esc(dueTxt)}</dd></div>
     </dl>
-    ${r.due_date_from_call && r.due_date && r.due_date_from_call !== r.due_date ? `<p class="muted">Deadline on original receipt: ${esc(fmtDateEn(r.due_date_from_call))}.</p>` : ''}
+    ${r.demo_tampered ? `<p class="req-tampered">${ic('alert')} Tamper demo on: the database now says recorded ${esc(fmtDT(r.created_at))}, deadline ${esc(fmtDateEn(r.due_date_from_call))}. The sealed original says recorded ${esc(fmtDT(r.created_at_sealed))}, deadline ${esc(fmtDateEn(r.due_date_sealed))}. Press “Undo the change” before entering dates or drafting letters.</p>`
+    : r.due_date_sealed && r.due_date && r.due_date_sealed !== r.due_date ? `<p class="muted">Deadline printed on the original sealed receipt: ${esc(fmtDateEn(r.due_date_sealed))} (counted from the call date; the stamp date replaces it).</p>` : ''}
     <div class="req-flags">
       <span>${ic('phone')} <span class="mono">${esc(r.phone || '')}</span></span>
       ${r.shared_with_union ? `<span>${ic('send')} union copy</span>` : ''}${r.urls.stamped_photo ? `<span>${ic('check')} stamped copy</span>` : ''}
@@ -1280,7 +1326,7 @@ function reqCard(r) {
     ${proof ? `<div class="req-group"><span class="req-group-label">Proof</span><div class="req-actions">${proof}</div></div>` : ''}
     ${r.incomplete_reason === 'card_held' ? cardHTML(r) : ''}
     ${incomplete ? '' : caseHTML(r)}
-    ${recsHTML(r.urls.audio)}
+    ${recsHTML(r.urls.audio, r.audio_agent)}
   </article>`;
 }
 

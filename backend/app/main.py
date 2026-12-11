@@ -30,7 +30,7 @@ from . import prompts as P
 from .dialogue import Call, Services
 from .nlu.translit import is_latin, to_roman
 from .seed import sample_records
-from .store import Store
+from .store import Store, receipt_number
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("fontTools").setLevel(logging.WARNING)
@@ -60,7 +60,7 @@ async def lifespan(_app):
     yield
 
 
-app = FastAPI(title="Kaam Ki Rasid", version="1.6.1", lifespan=lifespan)
+app = FastAPI(title="Kaam Ki Rasid", version="1.7.0", lifespan=lifespan)
 
 _calls: "OrderedDict[str, Call]" = OrderedDict()
 _calls_lock = threading.RLock()              # guards the _calls table only
@@ -265,14 +265,43 @@ def _demo_case(as_of: date):
     return update
 
 
+TAMPERED = ("This receipt is in the tamper demo: its saved dates were moved two days on purpose, so its check page is red "
+            "and its deadlines are off. Press 'Undo the change' on this receipt first, then try again.")
+
+
+def _not_tampered(rec: dict) -> None:
+    """v1.7.0: nothing new is saved, drafted or called about while the tamper demo has moved a receipt's dates (a
+    stamp date was refused against the moved date, and letters would have quoted it)."""
+    if rec.get("demo_tampered"):
+        raise HTTPException(409, TAMPERED)
+
+
+def _day(d: date) -> str:
+    return f"{d.day} {d:%B %Y}"
+
+
+def _app_today(rec: dict) -> date:
+    """Today in the app for this receipt: the real date, or the demo date of a check-in call that jumped ahead (the
+    date a letter drafted now carries)."""
+    return _letter_as_of(rec) or now().date()
+
+
 def _letter_as_of(rec: dict) -> date | None:
     """v1.6.1, demo only: after a check-in call that jumped ahead to its deadline (DEMO_TOOLS), a letter drafted from
     the dashboard is dated as of the latest such day and marked as a demo, so it never quotes a date after its own."""
     today = now().date()
+    case = rec.get("case") or {}
     days = [rules._d(c.get("t")) for c in rec.get("checkins") or [] if c.get("demo_date")]
-    days += [rules._d(v.get("demo_on")) for v in (rec.get("case") or {}).values() if isinstance(v, dict)]
+    days += [rules._d(v.get("demo_on")) for v in case.values() if isinstance(v, dict)]
+    if config.DEMO_TOOLS:  # v1.7.0: and dates a helper typed in ahead of today (an order, a stamp, a filing ...):
+        # a letter is never dated before a date it quotes (an appeal was dated 9 Feb against an order of 10 Feb)
+        days += [rules._d((case.get(k) or {}).get(f)) for k, f in LETTER_DATES]
     days = [d for d in days if d and d > today]
     return max(days) if days else None
+
+
+LETTER_DATES = (("application", "stamped_on"), ("refused", "on"), ("grievance", "filed_on"), ("order", "on"),
+                ("appeal", "filed_on"), ("escalation", "sent_on"), ("wages", "muster_closed_on"))
 
 
 def services(origin: str = "", as_of: date | None = None) -> Services:
@@ -355,6 +384,10 @@ def view(rec: dict, line=_UNSET) -> dict:
         "color": color,
         "due_date": due.isoformat() if due else None,
         "due_date_from_call": rec.get("due_date"),
+        # v1.7.0: what the sealed receipt says, even while the tamper demo has moved the database copy
+        "due_date_sealed": (rec.get("demo_tampered") or rec).get("due_date"),
+        "created_at_sealed": (rec.get("demo_tampered") or rec).get("created_at"),
+        "demo_tampered": bool(rec.get("demo_tampered")),
         "application_received_on": rules.stamped_on(rec).isoformat() if rules.stamped_on(rec) else None,
         # v1.6.0 item 7: the card was with the mukhiya (or someone else) on the call; a helper adds its number later
         "job_card": rules.job_card_of(rec),
@@ -379,6 +412,8 @@ def view(rec: dict, line=_UNSET) -> dict:
             "audio": [_file_url(rid, f"audio-{i}") for i, _ in enumerate(rec.get("audio") or [])],
             "letters": {k: _file_url(rid, f"letter-{k}.pdf") for k in (rec.get("letters") or {})},
         },
+        # v1.7.0: per recording part, is the agent's voice in it ("recorded", "partly", "not_recorded"; None = older)
+        "audio_agent": [a.get("agent_voice") for a in (rec.get("audio") or [])],
     })
     return out
 
@@ -570,7 +605,7 @@ def _returning_receipt(caller: str, channel: str, settings: dict | None = None) 
         return None
     mine = [r for r in store.list_requests() if _digits(r.get("phone")) == want and not r.get("sample")
             and (r.get("names") or [{}])[0].get("name")]
-    return max(mine, key=lambda r: r.get("created_at") or "")["id"] if mine else None
+    return max(mine, key=lambda r: receipt_number(r.get("id")))["id"] if mine else None
 
 
 @app.post("/api/calls")
@@ -581,6 +616,7 @@ def start_call(body: StartCall, request: Request):
         rec = store.get_request(body.request_id) if body.request_id else None
         if not rec:
             raise HTTPException(404, "request not found")
+        _not_tampered(rec)
         which, as_of = _checkin_plan(rec, body.which or "due", body.jump)
         call = Call(services(_origin_of(request), as_of), kind="checkin", lang=rec.get("lang", "hi"),
                     caller_id=rec.get("phone", ""), request_id=rec["id"], which=which)
@@ -706,7 +742,12 @@ def delete_request(rid: str):
     return {"deleted": rid}
 
 
-def _save_audio(rid: str, data: bytes, ctype: str) -> dict:
+# v1.7.0: whether the agent's voice is in a recording part. A web call says so itself (the browser's own voice cannot be
+# recorded by a web page; Sarvam's voice is mixed in); a phone call's recording holds both sides (Twilio, track "both").
+AGENT_VOICE = ("recorded", "partly", "not_recorded")
+
+
+def _save_audio(rid: str, data: bytes, ctype: str, agent_voice: str | None = None) -> dict:
     if not store.get_request(rid):
         raise HTTPException(404, "not found")
     if ctype not in AUDIO_EXT:
@@ -715,8 +756,10 @@ def _save_audio(rid: str, data: bytes, ctype: str) -> dict:
     d.mkdir(parents=True, exist_ok=True)
     path = d / f"call-{secrets.token_hex(4)}.{AUDIO_EXT[ctype]}"  # a new name each time: nothing is overwritten
     path.write_bytes(data)
-    rec = store.add_audio(rid, {"path": str(path), "type": ctype, "bytes": len(data),
-                                "t": now().isoformat(timespec="seconds")})
+    item = {"path": str(path), "type": ctype, "bytes": len(data), "t": now().isoformat(timespec="seconds")}
+    if agent_voice in AGENT_VOICE:
+        item["agent_voice"] = agent_voice
+    rec = store.add_audio(rid, item)
     if rec is None:  # deleted meanwhile
         path.unlink(missing_ok=True)
         raise HTTPException(404, "not found")
@@ -724,14 +767,14 @@ def _save_audio(rid: str, data: bytes, ctype: str) -> dict:
 
 
 @app.post("/api/requests/{rid}/audio")
-async def upload_audio(rid: str, file: UploadFile = File(...)):
+async def upload_audio(rid: str, file: UploadFile = File(...), agent_voice: str = Form("")):
     if not store.get_request(rid):
         raise HTTPException(404, "not found")
     data = await file.read()
     if not data or len(data) > MAX_AUDIO:
         raise HTTPException(400, "audio missing or too large")
     ctype = (file.content_type or "").split(";")[0].strip().lower()
-    return await run_in_threadpool(_save_audio, rid, data, ctype)
+    return await run_in_threadpool(_save_audio, rid, data, ctype, agent_voice.strip() or None)
 
 
 def _save_stamped(rid: str, data: bytes) -> dict:
@@ -843,6 +886,7 @@ def add_card(rid: str, body: CardAdd, request: Request):
     if rec.get("incomplete_reason") != "card_held":
         raise HTTPException(400, "Only a receipt saved while the job card was with someone else takes a card number "
                                  "later.")
+    _not_tampered(rec)
     jc = re.sub(r"\s+", "-", (body.job_card or "").strip().upper()).replace("–", "-").replace("—", "-")
     if not rules.valid_job_card(jc):
         raise HTTPException(400, "job_card: write it as on the card, e.g. BH-05-002-014-001/245")
@@ -876,9 +920,19 @@ class CaseUpdate(BaseModel):
     calls_stopped: bool | None = None
     stamped_on: str | None = Field(None, max_length=10)   # v1.6.0: the date on the office's dated receipt
     refused_on: str | None = Field(None, max_length=10)   # v1.6.0: the panchayat would not take the application
+    escalation_sent_on: str | None = Field(None, max_length=10)  # v1.7.0: the district letter was actually sent
+    appeal_filed_on: str | None = Field(None, max_length=10)     # v1.7.0: the appeal was filed (30 days to decide)
+
+
+CASE_DATE_LABEL = {
+    "stamped_on": "The stamp date", "refused_on": "The refusal date", "grievance_filed_on": "The complaint date",
+    "order_on": "The order date", "muster_closed_on": "The muster-roll closing date",
+    "escalation_sent_on": "The date the district letter was sent", "appeal_filed_on": "The appeal filing date",
+}
 
 
 def _case_date(name: str, v: str | None, rec: dict) -> str | None:
+    """A date a helper types in. v1.7.0: a refusal says which date, what it was checked against, and why."""
     if not v:
         return None
     try:
@@ -886,16 +940,34 @@ def _case_date(name: str, v: str | None, rec: dict) -> str | None:
     except ValueError:
         raise HTTPException(400, f"{name}: must be a date like 2026-12-28")
     made = date.fromisoformat(rec["created_at"][:10])
-    if not made <= d <= made + timedelta(days=400):
-        raise HTTPException(400, f"{name}: must be between the receipt's date and a year after it")
+    what = CASE_DATE_LABEL.get(name, name)
+    if d < made:
+        raise HTTPException(400, f"{name}: {what} ({_day(d)}) is before this receipt was made ({_day(made)}). "
+                                 f"Enter a date on or after {_day(made)}.")
+    if d > made + timedelta(days=400):
+        raise HTTPException(400, f"{name}: {what} ({_day(d)}) is more than 400 days after this receipt was made "
+                                 f"({_day(made)}).")
     return d.isoformat()
 
 
+def _not_in_future(name: str, iso: str | None, rec: dict) -> None:
+    """An order, a dispatch or a filing can't be dated after today. With DEMO_TOOLS on, a later date is allowed: it
+    acts as a demo date, and every letter drafted afterwards is dated on or after it (_letter_as_of)."""
+    if not iso or config.DEMO_TOOLS:
+        return
+    d, today = date.fromisoformat(iso), _app_today(rec)
+    if d > today:
+        demo = " (the demo date of this receipt's last check-in call)" if _letter_as_of(rec) else ""
+        raise HTTPException(400, f"{name}: {CASE_DATE_LABEL.get(name, name)} ({_day(d)}) is after today's date in "
+                                 f"the app, {_day(today)}{demo}. Enter the date printed on the paper.")
+
+
 @app.put("/api/requests/{rid}/case")
-def put_case(rid: str, body: CaseUpdate):
+def put_case(rid: str, body: CaseUpdate, request: Request):
     rec = store.get_request(rid)
     if not rec:
         raise HTTPException(404, "not found")
+    _not_tampered(rec)
     if not rules.has_clock(rec):
         raise HTTPException(400, "incomplete requests have no deadlines")
     case = rec.get("case") or {}
@@ -915,9 +987,19 @@ def put_case(rid: str, body: CaseUpdate):
             g["reg_no"] = _text("grievance_reg_no", body.grievance_reg_no, 40) or None
         changes["grievance"] = g
     if "order_on" in given:
-        if not (case.get("grievance") or changes.get("grievance")):
+        g = changes.get("grievance") or case.get("grievance")
+        if not g:
             raise HTTPException(400, "An order date needs a complaint first.")
         on = _case_date("order_on", body.order_on, rec)
+        _not_in_future("order_on", on, rec)
+        filed = rules._d(g.get("filed_on"))
+        if on and filed and date.fromisoformat(on) < filed:
+            raise HTTPException(400, f"order_on: The order date ({_day(date.fromisoformat(on))}) is before the "
+                                     f"complaint was submitted ({_day(filed)}).")
+        appeal_filed = rules._d((case.get("appeal") or {}).get("filed_on"))
+        if on and appeal_filed and appeal_filed < date.fromisoformat(on):
+            raise HTTPException(400, f"order_on: The order date ({_day(date.fromisoformat(on))}) is after the appeal "
+                                     f"against it was filed ({_day(appeal_filed)}).")
         changes["order"] = {"on": on} if on else None
     if {"muster_closed_on", "unpaid_wages"} & given:
         if rec.get("status") != "work_given":
@@ -931,11 +1013,33 @@ def put_case(rid: str, body: CaseUpdate):
         st = _case_date("stamped_on", body.stamped_on, rec)
         changes["application"] = {"stamped_on": st} if st else None
         revised = rules.effective_due({**rec, "case": {**case, "application": changes["application"]}})
+        # v1.7.0: with the stamp date taken out, the deadline is provisional again (counted from the call)
         changes["allocation_deadline"] = {"date": revised.isoformat(), "basis": "section_11_later_date_plus_15",
-                                          "official_receipt_on": st} if revised else None
+                                          "official_receipt_on": st} if revised and st else None
     if "refused_on" in given:
         on = _case_date("refused_on", body.refused_on, rec)
         changes["refused"] = {"on": on, "via": "helper"} if on else None
+    if "escalation_sent_on" in given:  # v1.7.0: "Draft prepared" until the helper records that it was sent
+        esc = case.get("escalation") or {}
+        if not esc.get("drafted_on"):
+            raise HTTPException(400, "Draft the letter to the district first.")
+        sent = _case_date("escalation_sent_on", body.escalation_sent_on, rec)
+        _not_in_future("escalation_sent_on", sent, rec)
+        drafted = rules._d(esc.get("drafted_on"))
+        if sent and drafted and date.fromisoformat(sent) < drafted:
+            raise HTTPException(400, f"escalation_sent_on: The date the district letter was sent "
+                                     f"({_day(date.fromisoformat(sent))}) is before it was drafted ({_day(drafted)}).")
+        changes["escalation"] = {"sent_on": sent}
+    if "appeal_filed_on" in given:  # v1.7.0: the 30 days to decide an appeal (Sch. I para 28(k)) run from here
+        order = rules._d((case.get("order") or {}).get("on"))
+        if not order:
+            raise HTTPException(400, "Enter the date of the order first.")
+        filed = _case_date("appeal_filed_on", body.appeal_filed_on, rec)
+        _not_in_future("appeal_filed_on", filed, rec)
+        if filed and date.fromisoformat(filed) < order:
+            raise HTTPException(400, f"appeal_filed_on: The appeal filing date ({_day(date.fromisoformat(filed))}) "
+                                     f"is before the order it challenges ({_day(order)}).")
+        changes["appeal"] = {"filed_on": filed}
     if "calls_stopped" in given and body.calls_stopped is not None:
         changes["calls_stopped_on"] = now().date().isoformat() if body.calls_stopped else None
     if not changes:
@@ -943,7 +1047,26 @@ def put_case(rid: str, body: CaseUpdate):
     rec = store.update_case(rid, changes, "helper")
     if not rec:
         raise HTTPException(404, "not found")
+    if "grievance_reg_no" in given:  # v1.7.0: letters already drafted print the number from now on
+        rec = _redraft(rec, ("escalation", "appeal", "ombudsperson"), _origin_of(request)) or rec
     return view(rec)
+
+
+def _redraft(rec: dict, kinds: tuple, origin: str) -> dict | None:
+    """Draft again the letters of these kinds that this receipt already has (e.g. once the registration number is
+    in). A letter that can't be drafted now is left as it was."""
+    have = [k for k in kinds if k in (rec.get("letters") or {})]
+    if not have:
+        return None
+    files = {}
+    for kind in have:
+        try:
+            files.update(_make_letter(kind, rec, origin, _letter_as_of(rec)))
+        except Exception:  # noqa: BLE001 - the saved number is what counts; the old draft stays
+            log.exception("Could not draft the %s letter again for %s", kind, rec["id"])
+    if not files:
+        return None
+    return store.update_request(rec["id"], {"letters": {**(rec.get("letters") or {}), **files}})
 
 
 @app.post("/api/requests/{rid}/letters/{kind}")
@@ -965,8 +1088,13 @@ def draft_letter(rid: str, kind: str, request: Request):
         raise HTTPException(400, "Enter the date the panchayat refused the application first.")
     if kind == "card_return" and rec.get("incomplete_reason") != "card_held":
         raise HTTPException(400, "This letter is for a receipt saved while the job card was with someone else.")
+    _not_tampered(rec)
     as_of = _letter_as_of(rec)  # v1.6.1: demo only, after a check-in call that jumped ahead
     day = as_of or now().date()
+    order = rules._d((case.get("order") or {}).get("on"))
+    if kind == "appeal" and order and order > day:  # v1.7.0: never an appeal dated before the order it challenges
+        raise HTTPException(400, f"The order is dated {_day(order)}, but a letter drafted now is dated {_day(day)}. "
+                                 f"An appeal can't be dated before the order: check the order date.")
     if kind == "ombudsperson":
         if rec.get("status") == "work_given":
             raise HTTPException(400, "Work was given on this receipt.")
@@ -1453,7 +1581,7 @@ async def phone_recording(request: Request, c: str = ""):
             data = await run_in_threadpool(phone.fetch_recording, url, "mp3", 3, 1.0)
             if not data or len(data) > MAX_AUDIO:
                 raise ValueError(f"recording of {len(data)} bytes")
-            await run_in_threadpool(_save_audio, rid, data, "audio/mpeg")
+            await run_in_threadpool(_save_audio, rid, data, "audio/mpeg", "recorded")
     except Exception as e:  # noqa: BLE001 - e.g. the receipt was deleted meanwhile
         log.warning("Could not keep the phone recording for %s: %s", rid, e)
     finally:
@@ -1553,6 +1681,7 @@ def phone_checkin(rid: str, body: PhoneCheckin, request: Request):
     if rec.get("channel") != "phone" or not to:
         # web-app receipts carry a sample caller ID, which may be someone else's real number: never dial it
         raise HTTPException(400, "Only receipts made on the phone line have the worker's own number.")
+    _not_tampered(rec)
     which, as_of = _checkin_plan(rec, body.which, body.jump)
     if not phone.lang_ok(P.norm_lang(rec.get("lang"))):
         raise HTTPException(400, _phone_lang_error(P.norm_lang(rec.get("lang"))))

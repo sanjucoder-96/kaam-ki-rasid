@@ -29,17 +29,21 @@ T = {
         "ack": "पावती: पंजीकरण नंबर, तारीख़ और मोहर",
         "receipt_row": "{rid}, दर्ज {recorded}",
         "rows": {"receipt": "माँग की रसीद", "filed": "शिकायत दी गई", "reg_no": "पंजीकरण नंबर",
-                 "enquiry_by": "जाँच की आख़िरी तारीख़ (7 कामकाजी दिन)", "resolve_by": "हल की आख़िरी तारीख़ (15 दिन)",
-                 "checks": "जाँच कॉल", "order_on": "आदेश की तारीख़", "appeal_by": "अपील की आख़िरी तारीख़ (45 दिन)",
+                 "enquiry_by": "जाँच की आख़िरी तारीख़ (7 कामकाजी दिन)", "resolve_by": "समाधान की आख़िरी तारीख़ (15 दिन)",
+                 "checks": "जाँच कॉल", "order_on": "आदेश की तारीख़", "appeal_by": "अपील दायर करने की आख़िरी तारीख़ (आदेश से 45 दिन)",
+                 "appeal_decide": "अपील पर फ़ैसले की आख़िरी तारीख़ (दायर होने से 30 दिन)",
                  "worked": "काम के दिन", "rate": "मज़दूरी दर", "unpaid": "बकाया मज़दूरी (अनुमान)",
                  "closed": "मस्टर रोल बंद", "wages_due": "मज़दूरी की आख़िरी तारीख़",
-                 "late": "16वें दिन के बाद देरी", "comp": "मुआवज़ा अब तक (अनुमान)"},
+                 "late": "देरी के दिन (16वें दिन के बाद)", "comp": "अनुमानित मुआवज़ा (अब तक)"},
         "no_work_on": "{t}: काम नहीं मिला",
         "not_given": "____ (यूनियन भरे)",
+        "reg_blank": "____ (शिकायत जमा होने पर दफ़्तर देता है; यूनियन भरे)",
+        "late_val": "{n} दिन ({first} से {last} तक)",
+        "after_filing": "अपील दायर होने की तारीख़ से 30 दिन",
         "reg_part": " (पंजीकरण नंबर {reg_no})",
         "rate_val": "{rate} रुपये/दिन (अधिसूचना 30 जून 2026 से; जाँच लें)",
         "money": "{amount} रुपये",
-        "comp_val": "{amount} रुपये ({days} दिन × {per_day} रुपये/दिन)",
+        "comp_val": "{amount} रुपये ({days} दिन × {per_day} रुपये/दिन, यानी बकाया का 0.05% हर दिन)",
         "days_val": "{n} दिन",
         "estimated": " (अनुमानित तारीख़)",
         "footer": "यह मसौदा 'काम की रसीद' प्रोटोटाइप से बना है।",
@@ -55,28 +59,28 @@ T = {
                          "धारा 11 के तहत बेरोज़गारी भत्ता दिया जाए। यह देय होने के 15 दिन के अंदर, यानी {allowance_by} तक, "
                          "दिया जाना चाहिए।",
                          "इस शिकायत की पावती पंजीकरण नंबर और तारीख़ के साथ दी जाए।",
-                         "जाँच और निपटारा सात कामकाजी दिनों में ({enquiry_by} तक) और हल पंद्रह दिनों में ({resolve_by} तक) "
+                         "जाँच और निपटारा सात कामकाजी दिनों में ({enquiry_by} तक) और समाधान पंद्रह दिनों में ({resolve_by} तक) "
                          "हो।"],
             "law": ["अनुसूची II, पैरा 2: हर माँग दर्ज हो और तारीख़ वाली रसीद मिले; माँग मौखिक भी हो सकती है।",
                     "धारा 11(1), 11(2): 15 दिन में (या माँगी गई तारीख़ से) काम न मिले तो बेरोज़गारी भत्ता; पहले 30 दिन "
                     "मज़दूरी दर का कम से कम एक-चौथाई, उसके बाद कम से कम आधा। धारा 11(5): भत्ता देय होने के 15 दिन में।",
                     "अनुसूची II, पैरा 11; अनुसूची I, पैरा 28(c), (d), (l): शिकायत मौखिक या लिखित; जाँच 7 कामकाजी दिन में, "
-                    "हल 15 दिन में, नहीं तो अपने-आप ऊपर के स्तर पर।"],
+                    "समाधान 15 दिन में, नहीं तो अपने-आप ऊपर के स्तर पर।"],
         },
         "escalation": {
             "to": "सेवा में,\nज़िला कार्यक्रम समन्वयक",
             "cc": "प्रतिलिपि: ज़िला लोकपाल",
-            "title": "15 दिन में हल नहीं हुई शिकायत: ज़िला स्तर पर",
-            "subject": "विषय: {filed} को दी गई शिकायत{reg_part} का 15 दिन में हल न होना",
+            "title": "शिकायत का 15 दिन में समाधान नहीं हुआ: ज़िला स्तर पर",
+            "subject": "विषय: {filed} को दी गई शिकायत{reg_part} का 15 दिन में समाधान न होना",
             "body": "हमने {recorded} को काम की माँग दर्ज की थी (रसीद नंबर {rid})। {due} तक काम नहीं मिला। {filed} को "
                     "प्रखंड कार्यक्रम पदाधिकारी के पास शिकायत दी गई। {resolve_by} तक, यानी 15 दिन में, न काम मिला न "
                     "बेरोज़गारी भत्ता।",
-            "requests": ["अनुसूची I, पैरा 28(l) के अनुसार 15 दिन में हल न हुई शिकायत अपने-आप ऊपर के स्तर पर आती है। कृपया "
+            "requests": ["अनुसूची I, पैरा 28(l) के अनुसार जिस शिकायत का 15 दिन में समाधान न हो, वह अपने-आप ऊपर के स्तर पर आती है। कृपया "
                          "इस पर कार्रवाई करें।",
                          "हमें काम और धारा 11 के तहत बेरोज़गारी भत्ता दिलाया जाए।",
                          "इस चिट्ठी की पावती तारीख़ के साथ दी जाए।"],
-            "law": ["अनुसूची I, पैरा 28(c), (d): जाँच और निपटारा 7 कामकाजी दिन में, हल 15 दिन में।",
-                    "अनुसूची I, पैरा 28(l): 15 दिन में हल न हो तो शिकायत अपने-आप अगले ऊँचे स्तर पर।",
+            "law": ["अनुसूची I, पैरा 28(c), (d): जाँच और निपटारा 7 कामकाजी दिन में, समाधान 15 दिन में।",
+                    "अनुसूची I, पैरा 28(l): 15 दिन में समाधान न हो तो शिकायत अपने-आप अगले ऊँचे स्तर पर।",
                     "अनुसूची I, पैरा 29: हर ज़िले के लोकपाल शिकायतें सुनते हैं।"],
         },
         "appeal": {
@@ -111,7 +115,7 @@ T = {
             "title": "शिकायत: पंचायत ने काम की माँग का आवेदन नहीं लिया",
             "subject": "विषय: रसीद {rid} के काम की माँग के आवेदन को ग्राम पंचायत द्वारा न लेना या तारीख़ वाली पावती न देना",
             "body": "हमने {recorded} को रोज़गार गारंटी के तहत काम की माँग दर्ज की थी (रसीद नंबर {rid})। {refused_on} को हमने बताया कि ग्राम पंचायत ने यह आवेदन नहीं लिया या इसकी तारीख़ वाली पावती नहीं दी। इसलिए हम काम की माँग का आवेदन सीधे आपको दे रहे हैं (साथ संलग्न)।",
-            "requests": ["संलग्न आवेदन दर्ज करके तारीख़ वाली पावती दी जाए, और उसी तारीख़ से 15 दिन के अंदर काम दिया जाए।", "आवेदन न लेने या पावती न देने की जाँच की जाए और ज़िम्मेदार व्यक्ति पर धारा 27 के तहत कार्रवाई की जाए।", "यह शिकायत उसी दिन या अगले कामकाजी दिन पोर्टल पर दर्ज की जाए, और पावती में पंजीकरण नंबर, तारीख़ और शिकायत लेने वाले अधिकारी का पद लिखा जाए।", "जाँच और निपटारा सात कामकाजी दिनों में और हल पंद्रह दिनों में हो।"],
+            "requests": ["संलग्न आवेदन दर्ज करके तारीख़ वाली पावती दी जाए, और उसी तारीख़ से 15 दिन के अंदर काम दिया जाए।", "आवेदन न लेने या पावती न देने की जाँच की जाए और ज़िम्मेदार व्यक्ति पर धारा 27 के तहत कार्रवाई की जाए।", "यह शिकायत उसी दिन या अगले कामकाजी दिन पोर्टल पर दर्ज की जाए, और पावती में पंजीकरण नंबर, तारीख़ और शिकायत लेने वाले अधिकारी का पद लिखा जाए।", "जाँच और निपटारा सात कामकाजी दिनों में और समाधान पंद्रह दिनों में हो।"],
             "law": ["अनुसूची II, पैरा 2(1): हर माँग दर्ज हो और तारीख़ वाली पावती मिले। पैरा 2(3): आवेदन सीधे कार्यक्रम अधिकारी को भी दिया जा सकता है।", "धारा 11(1): काम आवेदन मिलने के 15 दिन के अंदर। अनुसूची I, पैरा 28(e): शिकायत निवारण के इन प्रावधानों का पालन न करना अधिनियम का उल्लंघन है। धारा 27: उल्लंघन पर 10,000 रुपये तक का जुर्माना।", "शिकायत निवारण नियम, 2026, नियम 4(3): काग़ज़ पर दी गई शिकायत उसी दिन या अगले कामकाजी दिन पोर्टल पर; 4(4): पावती में पंजीकरण नंबर, तारीख़ और लेने वाले अधिकारी का पद; 4(5): भाषा, तरीक़े या प्रक्रिया की कमी के कारण शिकायत लेने से मना नहीं किया जा सकता।"],
             "note": "पंचायत में किसने और कब मना किया: ______________________ (यूनियन भरे)",
         },
@@ -120,7 +124,7 @@ T = {
             "title": "लोकपाल को शिकायत: काम और बेरोज़गारी भत्ता नहीं मिला",
             "subject": "विषय: रसीद {rid} की काम की माँग पर तय समय में काम और भत्ता न मिलना",
             "body": "हमने {recorded} को रोज़गार गारंटी के तहत काम की माँग दर्ज की थी (रसीद नंबर {rid})। {due} तक हमें काम नहीं मिला।{history}",
-            "history": " {filed} को प्रखंड कार्यक्रम पदाधिकारी के पास शिकायत दी गई{reg_part}, पर अब तक हल नहीं हुआ।",
+            "history": " {filed} को प्रखंड कार्यक्रम पदाधिकारी के पास शिकायत दी गई{reg_part}, पर अब तक समाधान नहीं हुआ।",
             "refused": " {refused_on} को हमने बताया कि ग्राम पंचायत ने आवेदन नहीं लिया या तारीख़ वाली पावती नहीं दी।",
             "requests": ["इस शिकायत को दर्ज करके पंजीकरण नंबर, तारीख़ और लेने वाले अधिकारी के पद के साथ पावती दी जाए।", "हमें काम और धारा 11 के तहत बेरोज़गारी भत्ता दिलाया जाए।", "तय समय में काम न देने की ज़िम्मेदारी तय की जाए और धारा 27 के तहत कार्रवाई हो।"],
             "early": {  # v1.6.1: before the due date, about the refused application only
@@ -156,12 +160,16 @@ T = {
         "receipt_row": "{rid}, ରେକର୍ଡ {recorded}",
         "rows": {"receipt": "ମାଗଣି ରସିଦ", "filed": "ଅଭିଯୋଗ ଦାଖଲ", "reg_no": "ପଞ୍ଜୀକରଣ ନମ୍ବର",
                  "enquiry_by": "ଯାଞ୍ଚର ଶେଷ ତାରିଖ (7 କାର୍ଯ୍ୟ ଦିବସ)", "resolve_by": "ସମାଧାନର ଶେଷ ତାରିଖ (15 ଦିନ)",
-                 "checks": "ଯାଞ୍ଚ କଲ୍", "order_on": "ଆଦେଶ ତାରିଖ", "appeal_by": "ଆପିଲର ଶେଷ ତାରିଖ (45 ଦିନ)",
+                 "checks": "ଯାଞ୍ଚ କଲ୍", "order_on": "ଆଦେଶ ତାରିଖ", "appeal_by": "ଆପିଲ ଦାଖଲର ଶେଷ ତାରିଖ (ଆଦେଶରୁ 45 ଦିନ)",
+                 "appeal_decide": "ଆପିଲ ନିଷ୍ପତ୍ତିର ଶେଷ ତାରିଖ (ଦାଖଲରୁ 30 ଦିନ)",
                  "worked": "କାମ ଦିନ", "rate": "ମଜୁରି ହାର", "unpaid": "ବାକି ମଜୁରି (ଆନୁମାନିକ)",
-                 "closed": "ମଷ୍ଟର ରୋଲ୍ ବନ୍ଦ", "wages_due": "ମଜୁରିର ଶେଷ ତାରିଖ", "late": "16 ଦିନ ପରେ ବିଳମ୍ବ",
-                 "comp": "ଏପର୍ଯ୍ୟନ୍ତ କ୍ଷତିପୂରଣ (ଆନୁମାନିକ)"},
+                 "closed": "ମଷ୍ଟର ରୋଲ୍ ବନ୍ଦ", "wages_due": "ମଜୁରିର ଶେଷ ତାରିଖ", "late": "ବିଳମ୍ବ ଦିନ (16ତମ ଦିନ ପରେ)",
+                 "comp": "ଆନୁମାନିକ କ୍ଷତିପୂରଣ (ଏପର୍ଯ୍ୟନ୍ତ)"},
         "no_work_on": "{t}: କାମ ମିଳିଲା ନାହିଁ",
         "not_given": "____ (ସଂଘ ପୂରଣ କରିବ)",
+        "reg_blank": "____ (ଅଭିଯୋଗ ଦାଖଲ ପରେ ଅଫିସ ଦିଏ; ସଂଘ ପୂରଣ କରିବ)",
+        "late_val": "{n} ଦିନ ({first} ରୁ {last} ପର୍ଯ୍ୟନ୍ତ)",
+        "after_filing": "ଆପିଲ ଦାଖଲ ତାରିଖରୁ 30 ଦିନ",
         "reg_part": " (ପଞ୍ଜୀକରଣ ନମ୍ବର {reg_no})",
         "rate_val": "{rate} ଟଙ୍କା/ଦିନ (30 ଜୁନ 2026 ବିଜ୍ଞପ୍ତି; ଯାଞ୍ଚ କରନ୍ତୁ)",
         "money": "{amount} ଟଙ୍କା",
@@ -314,10 +322,12 @@ def facts(kind: str, rec: dict, settings: dict, today: date) -> dict:
         closed = _d(wages.get("muster_closed_on"))
         unpaid = wages.get("unpaid_amount")
         reported = _d(wages.get("reported_unpaid_on"))
-        late = max(0, (reported - closed).days - rules.WAGE_COMP_AFTER) if closed and reported else None
+        delay = rules.wage_delay(closed, reported)  # v1.7.0: the counted days, with their first and last date
+        late = delay["days"] if delay else None
         f.update({"worked": rec.get("days_worked"), "unpaid": unpaid, "closed": closed,
                   "reported": reported, "wages_due": closed + timedelta(days=rules.WAGE_DAYS) if closed else None,
-                  "late": late, "per_day": unpaid * rules.WAGE_COMP_RATE if unpaid else None,
+                  "late": late, "late_first": delay and delay["first"], "late_last": delay and delay["last"],
+                  "per_day": unpaid * rules.WAGE_COMP_RATE if unpaid else None,
                   "comp": rules.wage_compensation(unpaid, late) if unpaid and late is not None else None})
     return f
 
@@ -333,7 +343,7 @@ def make_letter(kind: str, rec: dict, out_dir: Path, settings: dict, verify: dic
     f = facts(kind, rec, settings, today)
     D = lambda d: _date_text(d, lang) if d else "—"  # noqa: E731
     slots = {key: (D(v) if isinstance(v, date) else v) for key, v in f.items() if not isinstance(v, list)}
-    slots["reg_no"] = f.get("reg_no") or t["not_given"]
+    slots["reg_no"] = f.get("reg_no") or t.get("reg_blank") or t["not_given"]
     slots["reg_part"] = t["reg_part"].format(reg_no=f["reg_no"]) if f.get("reg_no") else ""
     slots["checkin"] = ""
     due_no = [c for c in f["no_work"] if c.get("which") == "due"]
@@ -390,6 +400,11 @@ def make_letter(kind: str, rec: dict, out_dir: Path, settings: dict, verify: dic
     doc.row(base["applicants"], _names_text(rec.get("names"), lang))
     doc.row(base["job_card"], rules.job_card_of(rec) or (base["card_held"].format(holder=slots["holder"]) if held else
                                                        (base["photo"] if rec.get("job_card_photo") else "—")))
+    # v1.7.0: every letter carries the confirmed request (start and days) as saved on this receipt
+    if rec.get("start_date"):
+        doc.row(base["start"], D(_d(rec.get("start_date"))))
+    if rec.get("days"):
+        doc.row(base["days"], t["days_val"].format(n=rec["days"]))
     doc.row(base["village"], rec.get("village") or "—")
     doc.row(base["state"], _state_text(rec.get("state"), lang))
     doc.row(base["phone"], rec.get("phone") or "—")
@@ -412,12 +427,19 @@ def make_letter(kind: str, rec: dict, out_dir: Path, settings: dict, verify: dic
     if kind == "appeal":
         doc.row(rows["order_on"], D(f["order_on"]))
         doc.row(rows["appeal_by"], D(f["appeal_by"]))
+        decide = rules.case_dates(rec, settings).get("appeal_decision")
+        doc.row(rows["appeal_decide"], D(decide) if decide else t["after_filing"])
     if kind == "wages":
         doc.row(rows["worked"], t["days_val"].format(n=f["worked"]) if f["worked"] else t["not_given"])
         doc.row(rows["unpaid"], t["money"].format(amount=_money(f["unpaid"])) if f["unpaid"] else t["not_given"])
-        doc.row(rows["closed"], D(f["closed"]))
-        doc.row(rows["wages_due"], D(f["wages_due"]))
-        doc.row(rows["late"], t["days_val"].format(n=f["late"]) if f["late"] is not None else t["not_given"])
+        # v1.7.0: an unknown date is a blank for the union to fill, like an unknown amount
+        doc.row(rows["closed"], D(f["closed"]) if f["closed"] else t["not_given"])
+        doc.row(rows["wages_due"], D(f["wages_due"]) if f["wages_due"] else t["not_given"])
+        late_txt = t["not_given"]
+        if f["late"] is not None:
+            late_txt = (t["late_val"].format(n=f["late"], first=D(f["late_first"]), last=D(f["late_last"]))
+                        if f["late"] else t["days_val"].format(n=0))
+        doc.row(rows["late"], late_txt)
         doc.row(rows["comp"], t["comp_val"].format(amount=_money(f["comp"]), days=f["late"],
                                                    per_day=_money(f["per_day"])) if f["comp"] is not None else t["not_given"])
 

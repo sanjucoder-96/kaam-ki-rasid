@@ -27,7 +27,7 @@ const UI = {
     allowance_app: 'बेरोज़गारी भत्ते का आवेदन', allowance: 'भत्ता', cut_off: 'कॉल कट गई',
     l_grievance: 'शिकायत', l_escalation: 'ज़िला स्तर', l_appeal: 'अपील', l_wages: 'मज़दूरी', l_refusal: 'मना करने की शिकायत', l_ombudsperson: 'लोकपाल', po_app: 'प्रखंड को आवेदन',
     s_asked: 'माँग दर्ज', s_due: 'काम की तारीख़', s_allowance: 'भत्ता', s_grievance: 'शिकायत', s_enquiry: 'जाँच',
-    s_resolve: 'हल', s_escalated: 'ज़िला स्तर', s_order: 'आदेश', s_appeal: 'अपील', s_wages: 'मज़दूरी', s_refused: 'पंचायत ने मना किया', s_stamped: 'मोहर लगी',
+    s_resolve: 'समाधान', s_escalated: 'ज़िला स्तर', s_appeal_decision: 'अपील पर फ़ैसला', s_order: 'आदेश', s_appeal: 'अपील', s_wages: 'मज़दूरी', s_refused: 'पंचायत ने मना किया', s_stamped: 'मोहर लगी',
   },
   od: {
     call: 'କଲ୍ କରନ୍ତୁ', new_call: 'ନୂଆ କଲ୍',
@@ -51,7 +51,7 @@ const UI = {
     allowance_app: 'ବେରୋଜଗାରି ଭତ୍ତା ଆବେଦନ', allowance: 'ଭତ୍ତା', cut_off: 'କଲ୍ କଟିଗଲା',
     l_grievance: 'ଅଭିଯୋଗ', l_escalation: 'ଜିଲ୍ଲା ସ୍ତର', l_appeal: 'ଆପିଲ', l_wages: 'ମଜୁରି', l_refusal: 'ମନା କରିବା ଅଭିଯୋଗ', l_ombudsperson: 'ଲୋକପାଳ', po_app: 'ବ୍ଲକକୁ ଆବେଦନ',
     s_asked: 'ମାଗଣି ରେକର୍ଡ', s_due: 'କାମ ତାରିଖ', s_allowance: 'ଭତ୍ତା', s_grievance: 'ଅଭିଯୋଗ', s_enquiry: 'ଯାଞ୍ଚ',
-    s_resolve: 'ସମାଧାନ', s_escalated: 'ଜିଲ୍ଲା ସ୍ତର', s_order: 'ଆଦେଶ', s_appeal: 'ଆପିଲ', s_wages: 'ମଜୁରି', s_refused: 'ପଞ୍ଚାୟତ ମନା କଲେ', s_stamped: 'ମୋହର ଲାଗିଲା',
+    s_resolve: 'ସମାଧାନ', s_escalated: 'ଜିଲ୍ଲା ସ୍ତର', s_appeal_decision: 'ଆପିଲ ନିଷ୍ପତ୍ତି', s_order: 'ଆଦେଶ', s_appeal: 'ଆପିଲ', s_wages: 'ମଜୁରି', s_refused: 'ପଞ୍ଚାୟତ ମନା କଲେ', s_stamped: 'ମୋହର ଲାଗିଲା',
   },
   te: {
     call: 'కాల్ చేయండి', new_call: 'కొత్త కాల్',
@@ -75,7 +75,7 @@ const UI = {
     allowance_app: 'నిరుద్యోగ భృతి దరఖాస్తు', allowance: 'భృతి', cut_off: 'కాల్ కట్ అయింది',
     l_grievance: 'ఫిర్యాదు', l_escalation: 'జిల్లా స్థాయి', l_appeal: 'అప్పీల్', l_wages: 'కూలి', l_refusal: 'నిరాకరణ ఫిర్యాదు', l_ombudsperson: 'అంబుడ్స్‌పర్సన్', po_app: 'మండలానికి దరఖాస్తు',
     s_asked: 'అభ్యర్థన నమోదు', s_due: 'పని తేదీ', s_allowance: 'భృతి', s_grievance: 'ఫిర్యాదు', s_enquiry: 'విచారణ',
-    s_resolve: 'పరిష్కారం', s_escalated: 'జిల్లా స్థాయి', s_order: 'ఉత్తర్వు', s_appeal: 'అప్పీల్', s_wages: 'కూలి', s_refused: 'పంచాయతీ నిరాకరించింది', s_stamped: 'ముద్ర వేశారు',
+    s_resolve: 'పరిష్కారం', s_escalated: 'జిల్లా స్థాయి', s_appeal_decision: 'అప్పీల్ నిర్ణయం', s_order: 'ఉత్తర్వు', s_appeal: 'అప్పీల్', s_wages: 'కూలి', s_refused: 'పంచాయతీ నిరాకరించింది', s_stamped: 'ముద్ర వేశారు',
   },
   kn: {
     call: 'ಕರೆ ಮಾಡಿ', new_call: 'ಹೊಸ ಕರೆ',
@@ -99,7 +99,7 @@ const UI = {
     allowance_app: 'ನಿರುದ್ಯೋಗ ಭತ್ಯೆ ಅರ್ಜಿ', allowance: 'ಭತ್ಯೆ', cut_off: 'ಕರೆ ಕಡಿತಗೊಂಡಿತು',
     l_grievance: 'ದೂರು', l_escalation: 'ಜಿಲ್ಲಾ ಮಟ್ಟ', l_appeal: 'ಮೇಲ್ಮನವಿ', l_wages: 'ಕೂಲಿ', l_refusal: 'ನಿರಾಕರಣೆ ದೂರು', l_ombudsperson: 'ಒಂಬುಡ್ಸ್‌ಪರ್ಸನ್', po_app: 'ತಾಲೂಕಿಗೆ ಅರ್ಜಿ',
     s_asked: 'ಬೇಡಿಕೆ ದಾಖಲು', s_due: 'ಕೆಲಸದ ದಿನಾಂಕ', s_allowance: 'ಭತ್ಯೆ', s_grievance: 'ದೂರು', s_enquiry: 'ವಿಚಾರಣೆ',
-    s_resolve: 'ಪರಿಹಾರ', s_escalated: 'ಜಿಲ್ಲಾ ಮಟ್ಟ', s_order: 'ಆದೇಶ', s_appeal: 'ಮೇಲ್ಮನವಿ', s_wages: 'ಕೂಲಿ', s_refused: 'ಪಂಚಾಯಿತಿ ನಿರಾಕರಿಸಿತು', s_stamped: 'ಮುದ್ರೆ ಹಾಕಿದರು',
+    s_resolve: 'ಇತ್ಯರ್ಥ', s_escalated: 'ಜಿಲ್ಲಾ ಮಟ್ಟ', s_appeal_decision: 'ಮೇಲ್ಮನವಿ ತೀರ್ಮಾನ', s_order: 'ಆದೇಶ', s_appeal: 'ಮೇಲ್ಮನವಿ', s_wages: 'ಕೂಲಿ', s_refused: 'ಪಂಚಾಯಿತಿ ನಿರಾಕರಿಸಿತು', s_stamped: 'ಮುದ್ರೆ ಹಾಕಿದರು',
   },
 };
 

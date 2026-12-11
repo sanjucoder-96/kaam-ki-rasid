@@ -1,6 +1,6 @@
 # Native-speaker review: Telugu and Kannada (and the new Odia and Hindi lines)
 
-Kaam Ki Rasid 1.6.1 speaks, prints and shows Telugu and Kannada. **These lines were drafted for the prototype, not
+Kaam Ki Rasid 1.7.0 speaks, prints and shows Telugu and Kannada. **These lines were drafted for the prototype, not
 by native speakers.** Before any field use (and ideally before the demo), a Telugu speaker and a Kannada speaker
 should read them. This file lists every one, next to its English (for printed text, next to the Hindi it was
 translated from).
@@ -21,7 +21,50 @@ exactly as it is: the app fills it in (a name, a date, a number).
 **What matters most:** 1) what the agent says (heard on every call), 2) the screen, 3) the PDF and the check page,
 4) the letters (drafts the union checks anyway).
 
-## 0. Start here: lines new or changed in 1.6.0 and 1.6.1
+## 0. Start here: lines new or changed in 1.7.0
+
+Version 1.7.0 (11 Dec) names which deadline a check-in call is talking about (giving work, paying wages, looking into a complaint, resolving it), keeps the wage deadline apart from the deadline to give work, and relabels the dates in the application and the letters (the appeal's filing and decision deadlines, the estimated compensation with its dates, a blank registration number). Hindi “हल” (which also means “plough”) is now “समाधान”, and Kannada “ಪರಿಹಾರ” for a resolved complaint (the same word the letters use for compensation) is now “ಇತ್ಯರ್ಥ”. No native speaker has read these lines: please read them first.
+
+**What the agent says** (a check-in call before a deadline; “work came, wages didn't”)
+
+| Line |  | English | हिंदी | ଓଡ଼ିଆ | తెలుగు | ಕನ್ನಡ |
+|---|---|---|---|---|---|---|
+| `still_time_work` | new | Okay. The last date to give you work is {date}. We'll call again that day. | ठीक है। काम देने की आख़िरी तारीख़ {date} है। उस दिन हम फिर कॉल करेंगे। | ଠିକ୍ ଅଛି। କାମ ଦେବାର ଶେଷ ତାରିଖ {date}। ସେଦିନ ଆମେ ପୁଣି କଲ୍ କରିବୁ। | సరే. మీకు పని ఇవ్వాల్సిన చివరి తేదీ {date}. ఆ రోజు మేము మళ్ళీ కాల్ చేస్తాం. | ಸರಿ. ನಿಮಗೆ ಕೆಲಸ ಕೊಡಬೇಕಾದ ಕೊನೆಯ ದಿನಾಂಕ {date}. ಆ ದಿನ ನಾವು ಮತ್ತೆ ಕರೆ ಮಾಡುತ್ತೇವೆ. |
+| `still_time_wages` | new | Okay. The last date to pay your wages is {date}, 15 days after the muster roll closed. This is separate from the last date to give work. We'll call again that day. | ठीक है। मज़दूरी के भुगतान की आख़िरी तारीख़ {date} है, यानी मस्टर रोल बंद होने के 15 दिन बाद। यह काम देने की आख़िरी तारीख़ से अलग है। उस दिन हम फिर कॉल करेंगे। | ଠିକ୍ ଅଛି। ମଜୁରି ପୈଠର ଶେଷ ତାରିଖ {date}, ଅର୍ଥାତ୍ ମଷ୍ଟର ରୋଲ୍ ବନ୍ଦ ହେବାର 15 ଦିନ ପରେ। ଏହା କାମ ଦେବାର ଶେଷ ତାରିଖଠାରୁ ଅଲଗା। ସେଦିନ ଆମେ ପୁଣି କଲ୍ କରିବୁ। | సరే. మీ కూలి చెల్లించాల్సిన చివరి తేదీ {date}, అంటే మస్టర్ రోల్ ముగిసిన 15 రోజుల తర్వాత. ఇది పని ఇవ్వాల్సిన చివరి తేదీ కాదు, వేరు. ఆ రోజు మేము మళ్ళీ కాల్ చేస్తాం. | ಸರಿ. ನಿಮ್ಮ ಕೂಲಿ ಪಾವತಿಯ ಕೊನೆಯ ದಿನಾಂಕ {date}, ಅಂದರೆ ಮಸ್ಟರ್ ರೋಲ್ ಮುಗಿದ 15 ದಿನಗಳ ನಂತರ. ಇದು ಕೆಲಸ ಕೊಡಬೇಕಾದ ಕೊನೆಯ ದಿನಾಂಕಕ್ಕಿಂತ ಬೇರೆ. ಆ ದಿನ ನಾವು ಮತ್ತೆ ಕರೆ ಮಾಡುತ್ತೇವೆ. |
+| `still_time_enquiry` | new | Okay. The last date to look into your complaint is {date}. We'll call again that day. | ठीक है। शिकायत की जाँच की आख़िरी तारीख़ {date} है। उस दिन हम फिर कॉल करेंगे। | ଠିକ୍ ଅଛି। ଅଭିଯୋଗ ଯାଞ୍ଚର ଶେଷ ତାରିଖ {date}। ସେଦିନ ଆମେ ପୁଣି କଲ୍ କରିବୁ। | సరే. మీ ఫిర్యాదుపై విచారణకు చివరి తేదీ {date}. ఆ రోజు మేము మళ్ళీ కాల్ చేస్తాం. | ಸರಿ. ನಿಮ್ಮ ದೂರಿನ ವಿಚಾರಣೆಯ ಕೊನೆಯ ದಿನಾಂಕ {date}. ಆ ದಿನ ನಾವು ಮತ್ತೆ ಕರೆ ಮಾಡುತ್ತೇವೆ. |
+| `still_time_resolve` | new | Okay. The last date to resolve your complaint is {date}. We'll call again that day. | ठीक है। शिकायत के समाधान की आख़िरी तारीख़ {date} है। उस दिन हम फिर कॉल करेंगे। | ଠିକ୍ ଅଛି। ଅଭିଯୋଗ ସମାଧାନର ଶେଷ ତାରିଖ {date}। ସେଦିନ ଆମେ ପୁଣି କଲ୍ କରିବୁ। | సరే. మీ ఫిర్యాదు పరిష్కారానికి చివరి తేదీ {date}. ఆ రోజు మేము మళ్ళీ కాల్ చేస్తాం. | ಸರಿ. ನಿಮ್ಮ ದೂರಿನ ಇತ್ಯರ್ಥದ ಕೊನೆಯ ದಿನಾಂಕ {date}. ಆ ದಿನ ನಾವು ಮತ್ತೆ ಕರೆ ಮಾಡುತ್ತೇವೆ. |
+| `wages_noted` | changed | The deadline to pay wages is separate from the deadline to give work: wages must be paid within 15 days of the muster roll closing, and a delay earns compensation. We've noted that the money hasn't come. A union volunteer will add the muster roll date and prepare an unpaid-wages complaint. | मज़दूरी के भुगतान की समय-सीमा काम देने की समय-सीमा से अलग है: मज़दूरी मस्टर रोल बंद होने के 15 दिन के अंदर मिलनी चाहिए, देर होने पर मुआवज़ा भी बनता है। हमने नोट कर लिया है कि पैसा नहीं आया। यूनियन के साथी मस्टर रोल की तारीख़ जोड़कर बकाया मज़दूरी की शिकायत तैयार करेंगे। | ମଜୁରି ପୈଠର ସମୟସୀମା କାମ ଦେବାର ସମୟସୀମାଠାରୁ ଅଲଗା: ମଷ୍ଟର ରୋଲ୍ ବନ୍ଦ ହେବାର 15 ଦିନ ଭିତରେ ମଜୁରି ମିଳିବା କଥା, ଡେରି ହେଲେ କ୍ଷତିପୂରଣ ମଧ୍ୟ ମିଳେ। ଟଙ୍କା ଆସିନାହିଁ ବୋଲି ଆମେ ନୋଟ୍ କରିଛୁ। ସଂଘର ସାଥୀ ମଷ୍ଟର ରୋଲ୍ ତାରିଖ ଯୋଡ଼ି ବାକି ମଜୁରି ଅଭିଯୋଗ ପ୍ରସ୍ତୁତ କରିବେ। | కూలి చెల్లింపు గడువు పని ఇవ్వాల్సిన గడువు కాదు, వేరు: మస్టర్ రోల్ మూసిన 15 రోజుల్లో కూలి డబ్బులు ఇవ్వాలి, ఆలస్యమైతే పరిహారం కూడా వస్తుంది. డబ్బులు రాలేదని మేము నమోదు చేశాం. సంఘం వారు మస్టర్ రోల్ తేదీ చేర్చి, బాకీ కూలిపై ఫిర్యాదు సిద్ధం చేస్తారు. | ಕೂಲಿ ಪಾವತಿಯ ಗಡುವು ಕೆಲಸ ಕೊಡುವ ಗಡುವಿಗಿಂತ ಬೇರೆ: ಮಸ್ಟರ್ ರೋಲ್ ಮುಚ್ಚಿದ 15 ದಿನಗಳಲ್ಲಿ ಕೂಲಿ ಹಣ ಕೊಡಬೇಕು, ತಡವಾದರೆ ಪರಿಹಾರವೂ ಸಿಗುತ್ತದೆ. ಹಣ ಬಂದಿಲ್ಲ ಎಂದು ನಾವು ಬರೆದುಕೊಂಡಿದ್ದೇವೆ. ಸಂಘದವರು ಮಸ್ಟರ್ ರೋಲ್ ದಿನಾಂಕ ಸೇರಿಸಿ, ಬಾಕಿ ಕೂಲಿಯ ಬಗ್ಗೆ ದೂರು ಸಿದ್ಧಮಾಡುತ್ತಾರೆ. |
+
+**The application PDF** (labels)
+
+| Line |  | English | हिंदी | ଓଡ଼ିଆ | తెలుగు | ಕನ್ನಡ |
+|---|---|---|---|---|---|---|
+| `PDF days` | changed | Days of work asked for | माँगे गए काम के दिन | ମାଗିଥିବା କାମ ଦିନ | కోరిన పని రోజులు | ಕೇಳಿದ ಕೆಲಸದ ದಿನಗಳು |
+| `PDF due` | changed | Last date to give work (legal deadline) | काम देने की आख़िरी तारीख़ (क़ानूनी समय-सीमा) | କାମ ଦେବାର ଶେଷ ତାରିଖ (ଆଇନଗତ ସମୟସୀମା) | పని ఇవ్వాల్సిన చివరి తేదీ (చట్టపరమైన గడువు) | ಕೆಲಸ ಕೊಡಬೇಕಾದ ಕೊನೆಯ ದಿನಾಂಕ (ಕಾನೂನು ಗಡುವು) |
+| `PDF due_note` | changed | (15 days from the receipt date or the requested start date, whichever is later. Until the panchayat's stamp date is entered, it is counted from today's request.) | (पावती की तारीख़ और माँगी गई शुरुआत की तारीख़ में जो बाद की हो, उससे 15 दिन। पंचायत की मोहर वाली तारीख़ आने तक यह आज की माँग से गिनी गई है।) | (ପ୍ରାପ୍ତି ତାରିଖ ଓ ମାଗିଥିବା ଆରମ୍ଭ ତାରିଖ ମଧ୍ୟରୁ ଯାହା ପରେ, ତାହାଠାରୁ 15 ଦିନ। ପଞ୍ଚାୟତର ମୋହର ତାରିଖ ନ ମିଳିବା ପର୍ଯ୍ୟନ୍ତ ଏହା ଆଜିର ମାଗଣିରୁ ଗଣାଯାଇଛି।) | (రసీదు తేదీ, కోరిన ప్రారంభ తేదీలలో ఏది తర్వాతిదో దాని నుండి 15 రోజులు. పంచాయతీ ముద్ర తేదీ వచ్చే వరకు ఇది ఈ రోజు అభ్యర్థన నుండి లెక్కించబడింది.) | (ರಸೀದಿ ದಿನಾಂಕ ಮತ್ತು ಕೇಳಿದ ಆರಂಭ ದಿನಾಂಕಗಳಲ್ಲಿ ಯಾವುದು ನಂತರವೋ ಅದರಿಂದ 15 ದಿನ. ಪಂಚಾಯಿತಿ ಮುದ್ರೆಯ ದಿನಾಂಕ ಬರುವವರೆಗೆ ಇದನ್ನು ಇಂದಿನ ಬೇಡಿಕೆಯಿಂದ ಎಣಿಸಲಾಗಿದೆ.) |
+
+**The letters** (complaint, district letter, appeal, unpaid-wages claim)
+
+| Line |  | English | हिंदी | ଓଡ଼ିଆ | తెలుగు | ಕನ್ನಡ |
+|---|---|---|---|---|---|---|
+| `rows.resolve_by` | changed | Last date to resolve (15 days) | समाधान की आख़िरी तारीख़ (15 दिन) | ସମାଧାନର ଶେଷ ତାରିଖ (15 ଦିନ) | పరిష్కారానికి చివరి తేదీ (15 రోజులు) | ಇತ್ಯರ್ಥದ ಕೊನೆಯ ದಿನಾಂಕ (15 ದಿನಗಳು) |
+| `rows.appeal_by` | changed | Last date to file the appeal (45 days from the order) | अपील दायर करने की आख़िरी तारीख़ (आदेश से 45 दिन) | ଆପିଲ ଦାଖଲର ଶେଷ ତାରିଖ (ଆଦେଶରୁ 45 ଦିନ) | అప్పీల్ దాఖలుకు చివరి తేదీ (ఉత్తర్వు నుండి 45 రోజులు) | ಮೇಲ್ಮನವಿ ಸಲ್ಲಿಸುವ ಕೊನೆಯ ದಿನಾಂಕ (ಆದೇಶದಿಂದ 45 ದಿನಗಳು) |
+| `rows.appeal_decide` | new | Last date to decide the appeal (30 days from filing) | अपील पर फ़ैसले की आख़िरी तारीख़ (दायर होने से 30 दिन) | ଆପିଲ ନିଷ୍ପତ୍ତିର ଶେଷ ତାରିଖ (ଦାଖଲରୁ 30 ଦିନ) | అప్పీల్‌పై నిర్ణయానికి చివరి తేదీ (దాఖలు నుండి 30 రోజులు) | ಮೇಲ್ಮನವಿ ತೀರ್ಮಾನದ ಕೊನೆಯ ದಿನಾಂಕ (ಸಲ್ಲಿಕೆಯಿಂದ 30 ದಿನಗಳು) |
+| `rows.late` | changed | Days of delay (after the 16th day) | देरी के दिन (16वें दिन के बाद) | ବିଳମ୍ବ ଦିନ (16ତମ ଦିନ ପରେ) | ఆలస్యమైన రోజులు (16వ రోజు తర్వాత) | ತಡವಾದ ದಿನಗಳು (16ನೇ ದಿನದ ನಂತರ) |
+| `rows.comp` | changed | Estimated compensation (so far) | अनुमानित मुआवज़ा (अब तक) | ଆନୁମାନିକ କ୍ଷତିପୂରଣ (ଏପର୍ଯ୍ୟନ୍ତ) | అంచనా పరిహారం (ఇప్పటివరకు) | ಅಂದಾಜು ಪರಿಹಾರ (ಇಲ್ಲಿಯವರೆಗೆ) |
+| `reg_blank` | new | ____ (the office gives it when the complaint is filed; the union fills it in) | ____ (शिकायत जमा होने पर दफ़्तर देता है; यूनियन भरे) | ____ (ଅଭିଯୋଗ ଦାଖଲ ପରେ ଅଫିସ ଦିଏ; ସଂଘ ପୂରଣ କରିବ) | ____ (ఫిర్యాదు దాఖలు చేశాక కార్యాలయం ఇస్తుంది; సంఘం నింపాలి) | ____ (ದೂರು ಸಲ್ಲಿಸಿದ ನಂತರ ಕಚೇರಿ ನೀಡುತ್ತದೆ; ಸಂಘ ತುಂಬಬೇಕು) |
+| `late_val` | new | {n} days ({first} to {last}) | {n} दिन ({first} से {last} तक) | {n} ଦିନ ({first} ରୁ {last} ପର୍ଯ୍ୟନ୍ତ) | {n} రోజులు ({first} నుండి {last} వరకు) | {n} ದಿನಗಳು ({first} ರಿಂದ {last} ವರೆಗೆ) |
+| `after_filing` | new | 30 days from the date the appeal is filed | अपील दायर होने की तारीख़ से 30 दिन | ଆପିଲ ଦାଖଲ ତାରିଖରୁ 30 ଦିନ | అప్పీల్ దాఖలు తేదీ నుండి 30 రోజులు | ಮೇಲ್ಮನವಿ ಸಲ್ಲಿಸಿದ ದಿನಾಂಕದಿಂದ 30 ದಿನಗಳು |
+| `comp_val` | changed | {amount} rupees ({days} days × {per_day} rupees/day[, i.e. 0.05% of the unpaid wages a day]) | {amount} रुपये ({days} दिन × {per_day} रुपये/दिन, यानी बकाया का 0.05% हर दिन) | {amount} ଟଙ୍କା ({days} ଦିନ × {per_day} ଟଙ୍କା/ଦିନ) | {amount} రూపాయలు ({days} రోజులు × {per_day} రూపాయలు/రోజు) | {amount} ರೂಪಾಯಿ ({days} ದಿನ × {per_day} ರೂಪಾಯಿ/ದಿನ) |
+
+**The screen** (case timeline)
+
+| Line |  | English | हिंदी | ଓଡ଼ିଆ | తెలుగు | ಕನ್ನಡ |
+|---|---|---|---|---|---|---|
+| `s_resolve` | changed (hi, kn) | Resolved (was “हल”, which also means “plough”) | समाधान | ସମାଧାନ | పరిష్కారం | ಇತ್ಯರ್ಥ |
+| `s_appeal_decision` | new | Appeal decided | अपील पर फ़ैसला | ଆପିଲ ନିଷ୍ପତ୍ତି | అప్పీల్ నిర్ణయం | ಮೇಲ್ಮನವಿ ತೀರ್ಮಾನ |
+
+## 0b. Lines new or changed in 1.6.0 and 1.6.1
 
 Version 1.6.0 (9 Dec, evening) added what the agent says about the allowance in rupees, a summary of the complaint before the yes, a panchayat that refused the application, a caller who already has a receipt, a date kept inside the farm pause, the helper's pickup line and the grievance day, and a job card that is with the mukhiya. These lines were checked by no native speaker: please read them first, in every language you speak.
 

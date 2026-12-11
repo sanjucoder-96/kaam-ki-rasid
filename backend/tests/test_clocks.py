@@ -92,7 +92,12 @@ def test_the_timeline_marks_each_step():
     rec["case"]["escalation"] = {"drafted_on": "2027-01-12"}
     states = {s["key"]: s["state"] for s in rules.case_steps(rec, S, date(2027, 1, 12))}
     assert states["allowance"] == "late" and states["enquiry"] == "late" and states["resolve"] == "late"
-    assert states["escalated"] == "done"
+    # v1.7.0: a drafted letter is not a letter sent: open ("Draft prepared") until a helper records the dispatch
+    esc = next(s for s in rules.case_steps(rec, S, date(2027, 1, 12)) if s["key"] == "escalated")
+    assert esc["state"] == "next" and esc["sent"] is False and esc["date"] == "2027-01-12"
+    rec["case"]["escalation"]["sent_on"] = "2027-01-14"
+    esc = next(s for s in rules.case_steps(rec, S, date(2027, 1, 14)) if s["key"] == "escalated")
+    assert esc["state"] == "done" and esc["sent"] is True and esc["date"] == "2027-01-14"
     assert rules.case_steps(dict(rec, incomplete_reason="names"), S, date(2027, 1, 12)) == []
 
 
@@ -207,7 +212,7 @@ def test_enquiry_and_resolve_calls_follow_the_deadlines(store):
     assert r["letter"] == {"escalation": "KKR-0001-escalation.pdf"} and rec["case"]["escalation"]["to"] == "district"
     assert "Ombudsperson" in r["agent"][0]["en"]
     states = {s["key"]: s["state"] for s in rules.case_steps(rec, S, d["resolve"])}
-    assert states["enquiry"] == "late" and states["resolve"] == "late" and states["escalated"] == "done"
+    assert states["enquiry"] == "late" and states["resolve"] == "late" and states["escalated"] == "next"
 
 
 def test_a_yes_closes_the_complaint(store):
@@ -350,7 +355,7 @@ def test_the_whole_complaint_over_http(client):
     v = turn(client, cid, "नहीं")
     assert v["ended"] and client.get(v["letter"]["escalation"]).status_code == 200
     steps = {s["key"]: s["state"] for s in v["request"]["steps"]}
-    assert steps["resolve"] == "late" and steps["escalated"] == "done"
+    assert steps["resolve"] == "late" and steps["escalated"] == "next"  # v1.7.0: drafted, not yet sent
     assert steps["enquiry"] == "late"  # no enquiry call was made, but nothing came in 15 days either
 
     # the union files it: the helper enters the registration number and the date of an order
@@ -362,7 +367,14 @@ def test_the_whole_complaint_over_http(client):
     a = client.post(f"/api/requests/{rid}/letters/appeal")
     assert a.status_code == 200 and client.get(a.json()["urls"]["letters"]["appeal"]).content[:4] == b"%PDF"
     keys = [s["key"] for s in a.json()["steps"]]
-    assert keys[-2:] == ["order", "appeal"] and a.json()["steps"][-1]["state"] == "done"
+    # v1.7.0: drafted is not filed: the filing deadline stays open until the helper enters the filing date
+    assert keys[-2:] == ["order", "appeal"] and a.json()["steps"][-1]["state"] != "done"
+    assert a.json()["steps"][-1]["drafted"] is True
+    f = client.put(f"/api/requests/{rid}/case", json={"appeal_filed_on": (filed + timedelta(days=22)).isoformat()})
+    assert f.status_code == 200, f.text
+    steps = f.json()["steps"]
+    assert [s["key"] for s in steps][-3:] == ["order", "appeal", "appeal_decision"]
+    assert steps[-2]["state"] == "done" and steps[-1]["date"] == (filed + timedelta(days=52)).isoformat()
     assert client.post(f"/api/requests/{rid}/letters/bogus").status_code == 404
     assert check(client, rec)["result"] == "ok"
 

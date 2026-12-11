@@ -3,6 +3,7 @@ plus media files on disk."""
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import shutil
 import sqlite3
@@ -16,6 +17,16 @@ from .rules import merge_settings
 
 def _local_now() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def receipt_number(rid: str | None) -> int:
+    """KKR-0012 -> 12 (receipt numbers only go up and are never reused)."""
+    m = re.search(r"(\d+)$", rid or "")
+    return int(m.group(1)) if m else 0
+
+
+def receipt_order(rec: dict) -> tuple:
+    return (bool(rec.get("sample")), -receipt_number(rec.get("id")), rec.get("id") or "")
 
 
 class Store:
@@ -160,9 +171,11 @@ class Store:
             return rec
 
     def list_requests(self) -> list[dict]:
+        """Newest receipt number first, samples last. v1.7.0: never by created_at, which the tamper demo moves
+        (a tampered older receipt jumped above newer ones on the dashboard, so the wrong row was easy to open)."""
         with self.lock:
-            rows = self.db.execute("SELECT data FROM requests ORDER BY created_at DESC, id DESC").fetchall()
-        return [json.loads(r["data"]) for r in rows]
+            rows = self.db.execute("SELECT data FROM requests").fetchall()
+        return sorted((json.loads(r["data"]) for r in rows), key=receipt_order)
 
     def _remove_files(self, rec: dict) -> None:
         shutil.rmtree(self.media_dir / rec["id"], ignore_errors=True)

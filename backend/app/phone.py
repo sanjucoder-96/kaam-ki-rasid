@@ -389,7 +389,9 @@ def start_recording(call_sid: str, callback: str) -> None:
     try:
         r = httpx.post(f"{API}/Accounts/{config.TWILIO_ACCOUNT_SID}/Calls/{call_sid}/Recordings.json", auth=_auth(),
                        data={"RecordingStatusCallback": callback, "RecordingStatusCallbackEvent": "completed",
-                             "RecordingChannels": "mono"}, timeout=15)
+                             # both sides, mixed: the caller (inbound) and what the call plays, <Say>/<Play>
+                             # (outbound). "both" is Twilio's default; v1.7.0 says it so the agent stays in it.
+                             "RecordingChannels": "mono", "RecordingTrack": "both"}, timeout=15)
         if r.status_code >= 400:
             log.warning("Twilio did not start the recording: %s %s", r.status_code, r.text[:200])
     except httpx.HTTPError as e:
