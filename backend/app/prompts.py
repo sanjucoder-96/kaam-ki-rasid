@@ -35,6 +35,14 @@ T: dict[str, dict[str, str]] = {
               "Shall we start?",
         "od": "ନମସ୍କାର, ମୁଁ କାମ କି ରସିଦ। ଏହି କଥାବାର୍ତ୍ତା ଆପଣଙ୍କ କାମ ମାଗିବାର ପ୍ରମାଣ ପାଇଁ ରେକର୍ଡ ହେବ। ଆରମ୍ଭ କରିବା କି?",
     },
+    "consent_identity": {
+        "hi": "मैं काम की रसीद हूँ। मैं सरकारी सेवा नहीं हूँ। मैं आपकी काम की माँग दर्ज करने में मदद करती हूँ।",
+        "roman": "Main Kaam Ki Rasid hoon. Main sarkari seva nahi hoon. Main aapki kaam ki maang darj karne mein madad karti hoon.",
+        "en": "I’m Kaam Ki Rasid. This is an independent service that helps you record your request for work.",
+        "od": "ମୁଁ କାମ କି ରସିଦ। ଏହା ସରକାରୀ ସେବା ନୁହେଁ। ଆପଣଙ୍କ କାମ ମାଗିବା କଥା ଲେଖି ରଖିବାରେ ମୁଁ ସାହାଯ୍ୟ କରେ।",
+        "te": "నేను కామ్ కీ రసీద్. ఇది ప్రభుత్వ సేవ కాదు. మీ పని అభ్యర్థనను నమోదు చేయడానికి నేను సహాయం చేస్తాను.",
+        "kn": "ನಾನು ಕಾಮ್ ಕೀ ರಸೀದ್. ಇದು ಸರ್ಕಾರಿ ಸೇವೆಯಲ್ಲ. ಕೆಲಸಕ್ಕಾಗಿ ನಿಮ್ಮ ಮನವಿಯನ್ನು ದಾಖಲಿಸಲು ನಾನು ಸಹಾಯ ಮಾಡುತ್ತೇನೆ.",
+    },
     "consent_declined": {
         "hi": "ठीक है। कुछ भी सेव नहीं किया गया। नमस्ते।",
         "roman": "Theek hai. Kuch bhi save nahi kiya gaya. Namaste.",

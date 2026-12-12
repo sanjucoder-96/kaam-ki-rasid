@@ -31,6 +31,8 @@ from typing import Any, Callable
 from . import prompts as P
 from . import rules
 from .nlu.extract import Extraction, extract, durations_in, has_conflicting_durations
+from .nlu.lexicon import CONSENT_IDENTITY_QUESTIONS, EXACT_AFFIRMATIONS
+from .nlu.normalize import tokenize
 from .nlu.translit import is_latin, to_roman
 
 log = logging.getLogger("kkr.dialogue")
@@ -244,7 +246,22 @@ class Call:
             return self._fail(self._fail_key(), "unclear")
 
         said = shown or text
-        ex = extract(text, self.today, target=self._target())
+        reply = " ".join(t.key for t in tokenize(text))
+        if self.state == "CONSENT" and reply in CONSENT_IDENTITY_QUESTIONS:
+            self._log("caller", said)
+            q = P.render("consent_simple", self.lang)
+            return self._say([P.render("consent_identity", self.lang), q], question=q)
+        affirmative = reply in EXACT_AFFIRMATIONS
+        not_yet = self.state == "CHECKIN_ASK" and reply == "not yet" and "?" not in text
+        if affirmative:
+            if self.state not in self.YESNO_STATES or self.state == "DELETE_CONFIRM" or "?" in text:
+                self._log("caller", said)
+                return self._fail(self._fail_key(), "not_understood")
+            ex = Extraction(yes_no="yes")
+        elif not_yet:
+            ex = Extraction(yes_no="no")
+        else:
+            ex = extract(text, self.today, target=self._target())
         pre: list[dict] = []
 
         # Language is locked. The recogniser's guess and the transcript's script never switch it (that is what
@@ -257,7 +274,7 @@ class Call:
                 q = self.last_q or self._requestion()
                 return self._say([q], question=q)
             return self.set_language(ex.lang_request)
-        if self._other_language(ex, text, stt_lang, stt_prob):
+        if not (affirmative or not_yet) and self._other_language(ex, text, stt_lang, stt_prob):
             self._log("caller", said)
             m = P.render("unsupported_language", self.lang, union_phone=P.phone_slot(self._union_phone()))
             return self._say([m, self.last_q] if self.last_q else [m], question=self.last_q)

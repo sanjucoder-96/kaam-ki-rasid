@@ -208,6 +208,17 @@ YES_STRONG = K(
     "ହଁ", "ଆଜ୍ଞା", "ଠିକ୍", "ଠିକ", "ହଉ", "ହେଉ",
 )
 YES_WEAK = K("ji", "jee", "जी", "ଜୀ")
+# These are complete replies, handled by the dialogue only when it expects a yes or no.
+EXACT_AFFIRMATIONS = {
+    "sure", "alright", "all right", "fine", "correct", "absolutely", "definitely", "proceed",
+    "go ahead", "of course", "thats right", "that s right", "that is right",
+}
+CONSENT_IDENTITY_QUESTIONS = {
+    "who are you", "what is kaam ki rasid", "is this government", "is this the government",
+    "are you from the government", "is this a government call", "aap kaun hain", "aap kaun hai",
+    "kya ye sarkari hai", "kya yeh sarkari hai", "आप कौन हैं", "आप कौन है", "क्या यह सरकारी है",
+    "क्या ये सरकारी है", "क्या आप सरकार से हैं", "क्या यह सरकारी कॉल है",
+}
 NO_WORDS = K(
     "na", "naa", "nahi", "nahin", "nai", "nahee", "no", "nope", "mat", "galat", "ghalat",
     "ना", "नहीं", "नही", "नहि", "नो", "मत", "गलत", "ग़लत", "नाहीं", "नाही", "नै", "नञ", "न",
@@ -566,6 +577,8 @@ CONFUSED_PHRASES = [tuple(key(w) for w in p) for p in [
     ("kya", "matlab"), ("pata", "na"), ("bujhail", "na"),
     ("dont", "know"), ("don", "t", "know"), ("do", "not", "know"), ("didnt", "understand"),
     ("didn", "t", "understand"), ("not", "understand"), ("not", "clear"), ("no", "idea"),
+    ("not", "sure"), ("याद", "नहीं"), ("याद", "नही"), ("नहीं", "याद"),
+    ("yaad", "nahi"), ("yaad", "nahin"), ("yaad", "nai"), ("nahi", "yaad"), ("yad", "nahi"),
     ("అర్థం", "కాలేదు"), ("అర్ధం", "కాలేదు"), ("అర్థం", "కాలే"), ("అర్థంకాలేదు",), ("అర్ధంకాలేదు",),
     ("అర్థం", "కావడం", "లేదు"), ("తెలియదు",), ("తెలీదు",), ("తెలియదండి",), ("తెలీదండి",), ("తెలియలేదు",),
     ("ಅರ್ಥ", "ಆಗಲಿಲ್ಲ"), ("ಅರ್ಥ", "ಆಗಿಲ್ಲ"), ("ಅರ್ಥ", "ಆಗ್ಲಿಲ್ಲ"), ("ಅರ್ಥವಾಗಲಿಲ್ಲ",), ("ಅರ್ಥವಾಗಿಲ್ಲ",),

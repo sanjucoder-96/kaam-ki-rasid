@@ -12,6 +12,7 @@ D = date(2026, 12, 13)
 CONFUSED = [("hi", "समझ नहीं आया"), ("hi", "नहीं समझा"), ("hi", "पता नहीं"), ("hi", "samajh nahi aaya"),
             ("hi", "नहीं, समझ नहीं आया"), ("hi", "हाँ, पता नहीं"), ("te", "అర్థం కాలేదు"), ("te", "తెలియదు"),
             ("kn", "ಅರ್ಥ ಆಗಲಿಲ್ಲ"), ("kn", "ಗೊತ್ತಿಲ್ಲ"), ("od", "ବୁଝିପାରିଲି ନାହିଁ"), ("od", "ଜାଣିନି")]
+CONFUSED += [("hi", "yaad nahi"), ("hi", "मुझे याद नहीं है"), ("hi", "not sure")]
 REPEAT = [("hi", "फिर से बोलिए"), ("hi", "फिर से बोलिए ना"), ("hi", "दोबारा"), ("hi", "phir se boliye"),
           ("hi", "क्या"), ("te", "మళ్ళీ చెప్పండి"), ("kn", "ಮತ್ತೆ ಹೇಳಿ"), ("od", "ପୁଣି କୁହନ୍ତୁ")]
 MIXED = [("hi", "काम मिला पर पैसा नहीं मिला"), ("hi", "kaam mila par paisa nahi mila"), ("hi", "मिला, पर पैसा नहीं"),
@@ -125,6 +126,51 @@ def test_after_confusion_a_plain_no_still_works():
     c.turn("समझ नहीं आया")
     r = c.turn("नहीं")
     assert st.reqs[rid]["status"] == "overdue" and r["state"] == "GRIEVANCE_OFFER"
+
+
+@pytest.mark.parametrize("reply", ["Sure", "go ahead", "Of course."])
+def test_complete_affirmation_can_grant_consent(reply):
+    c = Call(FakeStore().services())
+    c.start()
+    assert c.turn(reply)["state"] == "REQUEST"
+    assert c.consent
+
+
+@pytest.mark.parametrize("reply", ["Can I go?", "Sure?"])
+def test_questions_do_not_grant_consent(reply):
+    c = Call(FakeStore().services())
+    c.start()
+    assert c.turn(reply)["state"] == "CONSENT"
+    assert not c.consent
+
+
+@pytest.mark.parametrize("lang,reply", [("hi", "Who are you?"), ("hi", "क्या यह सरकारी है?"),
+                                       ("od", "Is this government?"), ("te", "Is this government?"),
+                                       ("kn", "Is this government?")])
+def test_identity_question_explains_service_before_asking_again(lang, reply):
+    c = Call(FakeStore().services(), lang=lang)
+    c.start()
+    r = c.turn(reply)
+    assert r["state"] == "CONSENT" and not c.consent
+    assert keys(r) == ["consent_identity", "consent_simple"]
+    assert all(m["lang"] == lang for m in r["agent"])
+
+
+def test_thats_right_confirms_readback_but_cannot_fill_village():
+    c = Call(FakeStore().services())
+    c.start()
+    c.turn("हाँ")
+    assert c.turn(REQUEST)["focus"] == "village"
+    assert c.turn("That's right.")["focus"] == "village"
+    assert not c.f["village"]
+    assert c.turn("रामपुर")["state"] == "READBACK"
+    assert c.turn("That’s right.")["state"] in ("SHARE", "PAUSE_OFFER")
+
+
+def test_not_yet_records_no_work_on_a_due_date_checkin():
+    st, rid, c = due_call()
+    assert c.turn("Not yet.")["state"] == "GRIEVANCE_OFFER"
+    assert st.reqs[rid]["status"] == "overdue"
 
 
 @pytest.mark.parametrize("lang,text", MIXED)
