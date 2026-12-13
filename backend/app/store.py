@@ -6,12 +6,11 @@ import json
 import re
 import secrets
 import shutil
-import sqlite3
 import threading
 from datetime import datetime
 from pathlib import Path
 
-from . import seal
+from . import db, seal
 from .rules import merge_settings
 
 
@@ -34,8 +33,7 @@ class Store:
         self.data_dir = Path(data_dir)
         self.media_dir = self.data_dir / "media"
         self.media_dir.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(str(self.data_dir / "kaam-ki-rasid.db"), check_same_thread=False)
-        self.db.row_factory = sqlite3.Row
+        self.db = db.connect(self.data_dir)  # SQLite file by default; PostgreSQL when DATABASE_URL is set (db.py)
         self.lock = threading.RLock()
         self.clock = _local_now  # the app sets its own clock (time zone, DEMO_TODAY)
         with self.lock, self.db:

@@ -2,7 +2,7 @@
 English loanwords and Odia. Every entry is stored in normalised `key()` form."""
 from __future__ import annotations
 
-from .normalize import key
+from .normalize import key, tokenize
 
 
 def K(*words: str) -> set[str]:
@@ -219,6 +219,83 @@ CONSENT_IDENTITY_QUESTIONS = {
     "kya ye sarkari hai", "kya yeh sarkari hai", "आप कौन हैं", "आप कौन है", "क्या यह सरकारी है",
     "क्या ये सरकारी है", "क्या आप सरकार से हैं", "क्या यह सरकारी कॉल है",
 }
+
+
+def _replies(*texts: str) -> set[str]:
+    """Whole replies, normalised exactly as dialogue.Call.turn normalises an answer (tokenize, then each token's key),
+    so "Of course." and "ऑफ़ कोर्स" match whatever the punctuation, case or nukta."""
+    return {" ".join(t.key for t in tokenize(x)) for x in texts}
+
+
+# v1.8.0: more complete replies. Every list below is matched ONLY against the whole answer, never against words
+# inside a longer answer, and each is used at one kind of question only (see dialogue.Call.turn). That is why a bare
+# "go", "not" or "right" never becomes a yes, and why "start" here cannot turn "start from Monday" into a consent.
+# Each phrase has a test both ways in tests/test_phrases_v180.py.
+EXACT_AFFIRMATIONS |= _replies(
+    # English, as a worker or a mentor says it to "Shall we start?" / "Is that right?"
+    "yes please", "yes sure", "yeah sure", "ok sure", "okay sure", "sure sure", "sure thing", "sure go ahead",
+    "ok go ahead", "okay go ahead", "please go ahead", "go ahead please", "yes go ahead", "please proceed",
+    "you can proceed", "you may proceed", "go on", "please go on", "carry on", "please continue", "you can continue",
+    "let's start", "lets start", "let us start", "please start", "start please", "you can start", "let's begin",
+    "lets begin", "certainly", "yes certainly", "of course yes", "yes of course", "yes definitely", "yes absolutely",
+    "that is correct", "that's correct", "thats correct", "exactly", "exactly right", "all correct",
+    "everything is correct", "all good", "looks good", "perfect", "agreed", "i agree", "yes i agree", "i consent",
+    "yes i consent", "i'm ready", "im ready", "i am ready", "ready", "yes ready",
+    # English said in a Hindi call and written in Devanagari by the speech-to-text (Sarvam "transcribe" mode does this)
+    "श्योर", "ओके श्योर", "यस श्योर", "यस प्लीज़", "ऑलराइट", "गो अहेड", "ऑफ़ कोर्स", "ऑफ कोर्स", "करेक्ट",
+    "प्रोसीड", "एब्सोल्यूटली", "डेफिनेटली", "परफेक्ट", "दैट्स राइट", "दैट्स करेक्ट",
+)
+CONSENT_IDENTITY_QUESTIONS |= _replies(
+    # Who is calling / is this the government? Answered with "consent_identity", then the consent question again.
+    "who is this", "who is speaking", "who is calling", "what is this", "what is this call", "what is this call about",
+    "what is this service", "is this a government service", "is this government service", "is this a government scheme",
+    "is it government", "is it a government service", "are you government", "are you from government",
+    "are you from the panchayat", "is this the panchayat",
+    "आप कौन", "कौन बोल रहा है", "कौन बोल रही है", "आप कौन बोल रहे हैं", "आप कहाँ से बोल रहे हैं", "यह क्या है",
+    "ये क्या है", "क्या यह पंचायत से है", "kaun bol raha hai", "kaun bol rahi hai", "aap kaun bol rahe hain",
+    "ye kya hai", "yeh kya hai",
+    "మీరు ఎవరు", "ఎవరు మాట్లాడుతున్నారు", "ನೀವು ಯಾರು", "ଆପଣ କିଏ",
+    # Why is the call recorded? The same answer: who we are, then "the call will be recorded ... you get a receipt".
+    "why record", "why recording", "why are you recording", "why do you record", "why will you record",
+    "why record this call", "why is this call recorded", "why is it recorded",
+    "रिकॉर्ड क्यों", "रिकॉर्ड क्यों करोगे", "रिकॉर्ड क्यों करेंगे", "रिकॉर्ड क्यों कर रहे हो", "रिकॉर्ड क्यों कर रहे हैं",
+    "रिकॉर्डिंग क्यों", "रिकार्ड क्यों", "क्यों रिकॉर्ड करोगे", "record kyon", "record kyun", "record kyu",
+    "record kyon karoge", "record kyun karoge", "record kyu karoge", "recording kyun", "recording kyon",
+)
+# v1.8.1: the informal and word-order variants mentors used in the 12 Dec off-script check ("आप कौन हो?" got
+# "Sorry, I didn't understand" mid-call), answered the same way.
+CONSENT_IDENTITY_QUESTIONS |= _replies(
+    "आप कौन हो", "तुम कौन हो", "आप लोग कौन हो", "आप लोग कौन हैं", "aap kaun ho", "tum kaun ho", "aap log kaun ho",
+    "यह सरकारी है क्या", "ये सरकारी है क्या", "सरकारी है क्या", "क्या ये सरकारी कॉल है", "ye sarkari hai kya",
+    "yeh sarkari hai kya", "sarkari hai kya", "who are you people", "who is it",
+)
+# v1.8.1: "hello, can you hear me?" is a check that the line works, never an answer: the question comes again
+# ("Sure, here it is again ..."), free twice per question like "फिर से बोलिए". Whole replies only, so
+# "hello, my name is Ramesh" is still read as a name.
+HEARING_CHECKS = _replies(
+    "hello", "hello hello", "hello hello hello", "hello can you hear me", "hello hello can you hear me",
+    "can you hear me", "are you there", "hello are you there", "is anyone there", "hello is anyone there",
+    "हेलो", "हैलो", "हेलो हेलो", "हैलो हैलो", "हलो", "हेलो सुनाई दे रहा है", "सुनाई दे रहा है", "आवाज़ आ रही है",
+    "आवाज आ रही है", "मेरी आवाज़ आ रही है", "क्या आप सुन रहे हैं", "सुन रहे हो", "आप सुन रहे हो", "hello sun rahe ho",
+    "sun rahe ho", "awaaz aa rahi hai", "awaz aa rahi hai", "aawaz aa rahi hai",
+    "హలో", "హలో హలో", "ಹಲೋ", "ಹಲೋ ಹಲೋ", "ହେଲୋ", "ହେଲୋ ହେଲୋ",
+)
+# "I need work" said where the agent asked for the details: it is what the call is for, not a wrong answer. Matched
+# only as the whole answer at the details questions (REQUEST / ASK); the question then comes again without counting
+# against the caller (see dialogue.Call.turn). "मुझे 14 दिन काम चाहिए" is not in here: it has an answer in it.
+WORK_REQUEST_ONLY = _replies(
+    "i need work", "need work", "i want work", "we need work", "i need a job", "i want a job", "i need job",
+    "need a job", "i am looking for work", "i'm looking for work", "looking for work", "give me work",
+    "please give me work", "i need some work", "i need work please",
+    "मुझे काम चाहिए", "काम चाहिए", "हमें काम चाहिए", "हमको काम चाहिए", "मुझको काम चाहिए", "काम दीजिए", "काम दो",
+    "मुझे काम दीजिए", "हमें काम दीजिए", "मुझे रोजगार चाहिए", "रोजगार चाहिए", "मुझे नौकरी चाहिए", "नौकरी चाहिए",
+    "mujhe kaam chahiye", "kaam chahiye", "hame kaam chahiye", "hamein kaam chahiye", "humein kaam chahiye",
+    "hume kaam chahiye", "humko kaam chahiye", "hamko kaam chahiye", "kaam do", "kaam dijiye", "mujhe kaam dijiye",
+    "rozgar chahiye", "mujhe naukri chahiye",
+    "నాకు పని కావాలి", "పని కావాలి", "మాకు పని కావాలి", "నాకు పని ఇవ్వండి",
+    "ನನಗೆ ಕೆಲಸ ಬೇಕು", "ಕೆಲಸ ಬೇಕು", "ನಮಗೆ ಕೆಲಸ ಬೇಕು", "ನನಗೆ ಕೆಲಸ ಕೊಡಿ",
+    "ମୋତେ କାମ ଦରକାର", "କାମ ଦରକାର", "ଆମକୁ କାମ ଦରକାର", "ମୋତେ କାମ ଦିଅନ୍ତୁ",
+)
 NO_WORDS = K(
     "na", "naa", "nahi", "nahin", "nai", "nahee", "no", "nope", "mat", "galat", "ghalat",
     "ना", "नहीं", "नही", "नहि", "नो", "मत", "गलत", "ग़लत", "नाहीं", "नाही", "नै", "नञ", "न",

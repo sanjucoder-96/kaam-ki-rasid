@@ -31,7 +31,7 @@ from typing import Any, Callable
 from . import prompts as P
 from . import rules
 from .nlu.extract import Extraction, extract, durations_in, has_conflicting_durations
-from .nlu.lexicon import CONSENT_IDENTITY_QUESTIONS, EXACT_AFFIRMATIONS
+from .nlu.lexicon import CONSENT_IDENTITY_QUESTIONS, EXACT_AFFIRMATIONS, HEARING_CHECKS, WORK_REQUEST_ONLY
 from .nlu.normalize import tokenize
 from .nlu.translit import is_latin, to_roman
 
@@ -251,6 +251,16 @@ class Call:
             self._log("caller", said)
             q = P.render("consent_simple", self.lang)
             return self._say([P.render("consent_identity", self.lang), q], question=q)
+        if (self.state in ("REQUEST", "ASK") and reply in CONSENT_IDENTITY_QUESTIONS
+                and self.repeats.get(self._fail_key(), 0) < 2):
+            # v1.8.1: "आप कौन हो?" in the middle of the details is answered too (who we are), then the same question
+            # again. Not a strike; free twice per question, shared with "say that again".
+            self._log("caller", said)
+            k = self._fail_key()
+            self.repeats[k] = self.repeats.get(k, 0) + 1
+            q = self.last_q or self._requestion()
+            return self._say([P.render("consent_identity", self.lang), q], question=q, repeated=True,
+                             focus=self.pending if self.state == "ASK" else None)
         affirmative = reply in EXACT_AFFIRMATIONS
         not_yet = self.state == "CHECKIN_ASK" and reply == "not yet" and "?" not in text
         if affirmative:
@@ -262,6 +272,8 @@ class Call:
             ex = Extraction(yes_no="no")
         else:
             ex = extract(text, self.today, target=self._target())
+        if reply in HEARING_CHECKS and not ex.found():
+            ex.repeat = True  # v1.8.1: "hello, can you hear me?" asks for the question again; it is never an answer
         pre: list[dict] = []
 
         # Language is locked. The recogniser's guess and the transcript's script never switch it (that is what
@@ -299,6 +311,18 @@ class Call:
                                                                     or ex.confused_only):
             # (at a name, village, date or number question too: "समझ नहीं आया" is never taken as the answer)
             return self._fail(self._fail_key(), "confused", pre)
+        if (self.state in ("REQUEST", "ASK") and reply in WORK_REQUEST_ONLY and not ex.found()
+                and self.repeats.get(self._fail_key(), 0) < 2):
+            # v1.8.0: "मुझे काम चाहिए" / "I need work" where the details were asked is what the call is for, not a
+            # wrong answer. Nothing is counted against the caller: at the open question the agent goes on to one
+            # detail at a time ("What is your name?"), at a single question it asks that question again (twice per
+            # question, shared with "say that again"; after that it is "not understood" as before).
+            k = self._fail_key()
+            self.repeats[k] = self.repeats.get(k, 0) + 1
+            if self.state == "REQUEST":
+                return self._ask("names", pre)
+            q = self.last_q or self._requestion()
+            return self._say(pre + [q], question=q, repeated=True, focus=self.pending)
         handler = getattr(self, f"_s_{self.state.lower()}", None)
         if handler is None:
             return self._response(pre, listen=False)

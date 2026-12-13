@@ -12,6 +12,11 @@ WORKDIR /app
 # Python wheels only: PDF text shaping (HarfBuzz) and fonts are bundled, no system packages needed.
 COPY backend/requirements.txt backend/constraints.txt /app/backend/
 RUN pip install -r /app/backend/requirements.txt -c /app/backend/constraints.txt
+# Optional scale-out backends (PostgreSQL, Redis, RQ): docker compose -f docker-compose.yml -f deploy/docker-compose.scale.yml
+# builds with WITH_SCALE=true. The default build is unchanged.
+ARG WITH_SCALE=false
+COPY backend/requirements-scale.txt /app/backend/
+RUN if [ "$WITH_SCALE" = "true" ]; then pip install -r /app/backend/requirements-scale.txt; fi
 
 COPY backend /app/backend
 COPY frontend /app/frontend

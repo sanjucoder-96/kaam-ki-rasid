@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import config, letters, llm, pdfgen, phone, rules, seal, speech, verify_page
+from . import authstate, config, letters, llm, metrics, pdfgen, phone, rules, seal, speech, tasks, verify_page
 from . import prompts as P
 from .dialogue import Call, Services
 from .nlu.translit import is_latin, to_roman
@@ -60,9 +60,10 @@ async def lifespan(_app):
     yield
 
 
-app = FastAPI(title="Kaam Ki Rasid", version="1.7.0", lifespan=lifespan)
+app = FastAPI(title="Kaam Ki Rasid", version="1.10.0", lifespan=lifespan)
 
 _calls: "OrderedDict[str, Call]" = OrderedDict()
+metrics.Gauge("kkr_live_calls", "Calls in progress in this process (web and phone).", read=lambda: len(_calls))
 _calls_lock = threading.RLock()              # guards the _calls table only
 _call_locks: dict[str, threading.Lock] = {}  # one lock per call, so callers never wait on each other
 _tts_cache: "OrderedDict[tuple, bytes]" = OrderedDict()
@@ -82,7 +83,8 @@ AUTH_COOKIE = "kkr_helper"
 SESSION_SECONDS = 12 * 3600
 OPEN_PATHS = {"/api/health", "/api/config", "/api/login", "/api/logout"}
 OPEN_PREFIXES = ("/api/verify/",)  # receipt checks are public, like the /v/ page
-_failed: dict[str, list[float]] = {}      # client ip -> recent failed PIN attempts
+# v1.10.0: wrong-PIN counts and signed-out sessions; in Redis (shared by every instance) when REDIS_URL is set.
+_failed = authstate.make()
 _secret: bytes | None = None
 _secret_lock = threading.Lock()
 
@@ -127,7 +129,8 @@ def _token_ok(tok: str) -> bool:
     exp_s, _, sig = (tok or "").partition(".")
     if not exp_s.isdigit() or not sig or int(exp_s) < time.time():
         return False
-    return hmac.compare_digest(sig, _sign(int(exp_s)))
+    # A signed-out session stays dead on every instance until it would have expired anyway.
+    return hmac.compare_digest(sig, _sign(int(exp_s))) and not _failed.revoked(sig)
 
 
 def _signed_in(request: Request) -> bool:
@@ -179,6 +182,22 @@ async def guard(request: Request, call_next):
     if path.startswith("/api/"):
         resp.headers.setdefault("Cache-Control", "no-store")  # names, phone numbers and recordings
     return resp
+
+
+@app.middleware("http")
+async def observe(request: Request, call_next):
+    """v1.9.1: every request counted and timed for Prometheus, by route template (a fixed set of series)."""
+    t0 = time.perf_counter()
+    status = 500
+    try:
+        resp = await call_next(request)
+        status = resp.status_code
+        return resp
+    finally:
+        route = getattr(request.scope.get("route"), "path", None) or (
+            "static" if not request.url.path.startswith(("/api/", "/phone/", "/v/", "/metrics")) else "unmatched")
+        metrics.HTTP_REQUESTS.inc(method=request.method, route=route, status=str(status))
+        metrics.HTTP_LATENCY.observe(time.perf_counter() - t0, route=route)
 
 
 def now() -> datetime:
@@ -304,13 +323,20 @@ LETTER_DATES = (("application", "stamped_on"), ("refused", "on"), ("grievance", 
                 ("appeal", "filed_on"), ("escalation", "sent_on"), ("wages", "muster_closed_on"))
 
 
+def _save_new_receipt(rec: dict) -> dict:
+    """store.save_new_receipt, counted for Prometheus (kkr_receipts_total)."""
+    out = store.save_new_receipt(rec)
+    metrics.RECEIPTS.inc(channel=str(rec.get("channel") or "web"), lang=str(rec.get("lang") or "hi"))
+    return out
+
+
 def services(origin: str = "", as_of: date | None = None) -> Services:
     """`origin`: the address the call was started from, used in the receipt's QR code if no public address is set.
     `as_of`: demo only (DEMO_TOOLS), a check-in call that acts as if today were its deadline. Everything it saves
     is marked as a demo, and the record book still notes the real time."""
     return Services(
         now=_clock(as_of), settings=store.get_settings, next_receipt_id=store.next_receipt_id,
-        save_request=store.save_new_receipt, update_request=store.update_request, get_request=store.get_request,
+        save_request=_save_new_receipt, update_request=store.update_request, get_request=store.get_request,
         add_checkin=store.add_checkin, update_case=_demo_case(as_of) if as_of else store.update_case,
         delete_phone_data=store.delete_phone_data,
         add_sms=store.add_sms,
@@ -481,6 +507,19 @@ def health():
     return {"ok": True}
 
 
+@app.get("/metrics", include_in_schema=False)
+def prometheus_metrics(request: Request):
+    """v1.9.1: Prometheus metrics (see metrics.py). With METRICS_TOKEN: bearer token; without: local network only."""
+    if config.METRICS_TOKEN:
+        got = (request.headers.get("authorization") or "").encode()
+        if not hmac.compare_digest(got, f"Bearer {config.METRICS_TOKEN}".encode()):
+            raise HTTPException(401, "metrics_token_needed")
+    elif not _local(request):
+        raise HTTPException(403, "metrics_are_local_only")
+    metrics.BUILD.set(1, version=app.version)
+    return Response(metrics.render(), media_type=metrics.CONTENT_TYPE)
+
+
 class Login(BaseModel):
     pin: str = Field(max_length=64)
 
@@ -490,13 +529,15 @@ def login(body: Login, request: Request):
     if not auth_on():
         return {"ok": True, "auth": False}
     ip = request.client.host if request.client else "?"
-    recent = [t for t in _failed.get(ip, []) if t > time.time() - 300]
-    if len(recent) >= 5:
+    if _failed.failures(ip) >= authstate.MAX_FAILED:
+        metrics.LOGINS.inc(result="locked")
         raise HTTPException(429, "Too many wrong PINs. Wait five minutes.")
     if not hmac.compare_digest(body.pin.strip().encode(), config.HELPER_PIN.encode()):
-        _failed[ip] = recent + [time.time()]
+        _failed.add_failure(ip)
+        metrics.LOGINS.inc(result="wrong_pin")
         raise HTTPException(401, "Wrong PIN")
-    _failed.pop(ip, None)
+    _failed.clear_failures(ip)
+    metrics.LOGINS.inc(result="ok")
     # Behind an HTTPS host such as Render, the app itself sees plain http: trust the proxy's header for this flag.
     https = request.url.scheme == "https" or \
         request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower() == "https"
@@ -507,7 +548,12 @@ def login(body: Login, request: Request):
 
 
 @app.post("/api/logout")
-def logout():
+def logout(request: Request):
+    tok = request.cookies.get(AUTH_COOKIE) or ""
+    if auth_on() and _token_ok(tok):
+        # Signing out ends this session everywhere, not just in this browser: a copied cookie stops working too.
+        exp_s, _, sig = tok.partition(".")
+        _failed.revoke(sig, int(exp_s) - time.time())
     resp = JSONResponse({"ok": True})
     resp.delete_cookie(AUTH_COOKIE)
     return resp
@@ -625,6 +671,7 @@ def start_call(body: StartCall, request: Request):
         call = Call(services(_origin_of(request)), kind="request", lang=P.norm_lang(body.lang), caller_id=caller,
                     returning=returning)
     resp = call.start()
+    metrics.CALLS.inc(channel="web", kind=call.kind, lang=call.lang)
     if call.svc.demo_date:
         resp["demo_date"] = call.svc.demo_date.isoformat()
     with _calls_lock:
@@ -1311,6 +1358,7 @@ async def _phone_request(request: Request) -> dict:
 
 
 def _register_phone(call: Call, sid: str | None, direction: str) -> None:
+    metrics.CALLS.inc(channel="phone", kind=call.kind, lang=call.lang)
     with _calls_lock:
         _calls[call.id] = call
         while len(_calls) > 200:
@@ -1385,7 +1433,7 @@ def _phone_step(call: Call, fn, *args, **kwargs) -> dict:
 def _forget_recording(url: str) -> None:
     """Delete a recording from Twilio without keeping the caller waiting."""
     if url and phone.twilio_url(url) and phone.can_dial():
-        threading.Thread(target=phone.delete_recording, args=(url,), daemon=True).start()
+        tasks.submit(phone.delete_recording, url)  # v1.10.0: an RQ worker with BACKGROUND_JOBS=rq, else a thread
 
 
 async def _phone_twiml(call: Call, resp: dict, base: str) -> Response:
@@ -1540,8 +1588,7 @@ async def phone_turn(request: Request, c: str = "", rec: str = "", silent: str =
     resp = await run_in_threadpool(_phone_step, call, call.turn, text, **kw)
     if resp.get("start_recording") and not had_consent and config.PHONE_RECORD and phone.can_dial() \
             and call.phone_sid:
-        threading.Thread(target=phone.start_recording, daemon=True,
-                         args=(call.phone_sid, f"{base}/phone/recording?c={call.id}")).start()
+        tasks.submit(phone.start_recording, call.phone_sid, f"{base}/phone/recording?c={call.id}")
     return await _phone_twiml(call, resp, base)
 
 

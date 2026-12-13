@@ -11,7 +11,7 @@ from urllib.parse import urlencode, urljoin, urlsplit
 import pytest
 from fastapi.testclient import TestClient
 
-from app import config, main, phone, speech
+from app import config, main, phone, rules, speech
 from app.dialogue import Call
 from test_seal import HI_MONTHS, REQ
 
@@ -130,7 +130,12 @@ class Phone:
 
 
 def start_date():
+    """Two days from today, moved past any sample farm pause for Bihar (the job card in REQ is a Bihar card), so
+    these tests pass on every day of the year. Before 1.8.0 they failed from 13 Dec to 3 Jan: today + 2 fell in the
+    sample Rabi pause (15 Dec - 5 Jan), the call moved the start date past it and the date check failed."""
     d = main.now().date() + timedelta(days=2)
+    while rules.pause_window("Bihar", d, rules.DEFAULT_SETTINGS):
+        d += timedelta(days=1)
     return d, REQ.format(d=f"{d.day} {HI_MONTHS[d.month - 1]}")
 
 
@@ -447,7 +452,7 @@ def test_a_call_by_keypad_only_where_numbers_are_asked(line):
     p.press("1")  # consent
     assert p.call.state == "REQUEST"
     p.say("मेरा नाम रमेश है")
-    d = main.now().date() + timedelta(days=2)
+    d = start_date()[0]  # past any sample pause (see start_date)
     seen = set()
     while p.call.state == "ASK":
         pending = p.call.pending
@@ -874,7 +879,7 @@ def test_the_web_call_screen_takes_the_same_keypad(line):
     r = t(keys="5")  # names can't be typed: not understood, asked again
     assert r["state"] in ("REQUEST", "ASK") and not r["ended"]
     r = t(transcript="मेरा नाम रमेश है, गाँव रामपुर")
-    d = main.now().date() + timedelta(days=2)
+    d = start_date()[0]  # past any sample pause (see start_date)
     typed = set()
     while r["state"] == "ASK":
         k = r["keypad"]

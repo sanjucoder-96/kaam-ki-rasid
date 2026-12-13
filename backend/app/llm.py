@@ -14,7 +14,7 @@ from datetime import date
 
 import httpx
 
-from . import config
+from . import config, metrics
 
 log = logging.getLogger("kkr.llm")
 
@@ -88,13 +88,18 @@ def extract(text: str, target: str | None, today: date, lang: str, timeout: floa
     seconds = timeout or (config.PHONE_LLM_TIMEOUT_SECONDS if channel == "phone" else config.LLM_TIMEOUT_SECONDS)
     job = _pool.submit(_extract, provider, text, target, today, seconds)
     try:
-        return job.result(timeout=seconds)
+        out = job.result(timeout=seconds)
     except FutureTimeout:
+        metrics.FALLBACKS.inc(dependency="llm", reason="timeout")
         log.warning("LLM extraction took longer than %g s, using rules", seconds)
         return None
     except Exception as e:  # noqa: BLE001
+        metrics.FALLBACKS.inc(dependency="llm", reason="error")
         log.warning("LLM extraction failed, using rules: %s", e)
         return None
+    if out is None:  # an error, or no usable JSON: the rules carry on (counted for Prometheus)
+        metrics.FALLBACKS.inc(dependency="llm", reason="no_answer")
+    return out
 
 
 def _extract(provider: str, text: str, target: str | None, today: date, seconds: float) -> dict | None:

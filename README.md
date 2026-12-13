@@ -6,10 +6,10 @@ Voice-first receipts for rural job-guarantee work — in Hindi, Bhojpuri, Magahi
 
 Built for *India Runs on Voice* (Scaler × Wispr Flow) · Final round · Theme: Livelihoods and small business · Team Read My Lips
 
-*[▶ Demo video (3 min)](https://youtu.be/KbGw2zaIuYk)* · *[Pitch deck (PDF)](docs/Kaam-Ki-Rasid-pitch-deck.pdf)* · *[GitHub repository](https://github.com/sanjucoder-96/kaam-ki-rasid)* · *[Run it in one command](#quick-start)*
+*[▶ Demo video (3 min)](https://youtu.be/KbGw2zaIuYk)* · *[Round 2 pitch deck (PDF)](docs/Kaam-Ki-Rasid-pitch-deck.pdf)* · *[GitHub repository](https://github.com/sanjucoder-96/kaam-ki-rasid)* · *[Run it in one command](#quick-start)*
 
 [![India Runs on Voice](https://img.shields.io/badge/India_Runs_on_Voice-Final_round-FF5722)](https://hackos.scaler.com/wispr/)
-[![Tests](https://img.shields.io/badge/tests-553_passing-2EA44F)](#tests)
+[![Tests](https://img.shields.io/badge/tests-1003_passing-2EA44F)](#tests)
 [![Python](https://img.shields.io/badge/Python-3-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![JavaScript](https://img.shields.io/badge/JavaScript-no_build_step-F7DF1E?logo=javascript&logoColor=black)](https://developer.mozilla.org/en-US/docs/Web/JavaScript)
@@ -36,9 +36,24 @@ Kaam Ki Rasid is a voice agent, rules engine and receipts dashboard that turns a
 
 ## Contents
 
-[The Problem](#the-problem) · [The Solution](#the-solution) · [How It Meets the Judging Criteria](#how-it-meets-the-judging-criteria) · [Submission Checklist](#submission-checklist) · [Key Features](#key-features) · [Architecture](#architecture) · [Call Flow](#call-flow) · [Technology](#technology) · [Repository Structure](#repository-structure) · [Quick Start](#quick-start) · [Sarvam AI Mode](#sarvam-ai-mode-recommended) · [Tests](#tests) · [Deployment](#deployment) · [Environment Variables](#environment-variables) · [The Call, Step by Step](#the-call-step-by-step) · [When Things Go Wrong](#when-things-go-wrong) · [Screens](#screens) · [The Rules in the Code](#the-rules-in-the-code) · [Privacy and Safety](#privacy-and-safety) · [API](#api) · [The Demo](#the-demo-3-beats-3-minutes) · [Built by Voice with Wispr Flow](#built-by-voice-with-wispr-flow) · [Known Limitations & What's Next](#known-limitations--whats-next) · [Team](#team) · [License](#license)
+[For Judges and Code Auditors](#for-judges-and-code-auditors) · [The Problem](#the-problem) · [The Solution](#the-solution) · [How It Meets the Judging Criteria](#how-it-meets-the-judging-criteria) · [Submission Checklist](#submission-checklist) · [Key Features](#key-features) · [Architecture](#architecture) · [Call Flow](#call-flow) · [Technology](#technology) · [Repository Structure](#repository-structure) · [Quick Start](#quick-start) · [Sarvam AI Mode](#sarvam-ai-mode-recommended) · [Tests](#tests) · [Deployment](#deployment) · [Environment Variables](#environment-variables) · [The Call, Step by Step](#the-call-step-by-step) · [When Things Go Wrong](#when-things-go-wrong) · [Screens](#screens) · [The Rules in the Code](#the-rules-in-the-code) · [Privacy and Safety](#privacy-and-safety) · [API](#api) · [The Demo](#the-demo-3-beats-3-minutes) · [Built by Voice with Wispr Flow](#built-by-voice-with-wispr-flow) · [Known Limitations & What's Next](#known-limitations--whats-next) · [Team](#team) · [License](#license)
 
 ---
+
+## For Judges and Code Auditors
+
+| Question | Short answer | Read |
+|---|---|---|
+| How is it built? | FastAPI + SQLite backend, plain-JS frontend with no build step. A state machine (`dialogue.py`) runs the call; a rule-based extractor works in five scripts with no key; an optional LLM only fills gaps and is re-validated by code; every legal date is computed in `rules.py`; receipts are sealed in a SHA-256 hash chain. | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| What if Sarvam, the LLM, Twilio or the network fails? | Every dependency is optional and time-boxed (Sarvam 6 s web / 2.5 s phone, LLM 8 s / 2 s, whole request incl. retries). Past the limit the browser voice / recogniser, the rules or the keypad carry on; our own speech-to-text failure is never counted against the caller. With no keys the whole flow still works. | [docs/FALLBACKS.md](docs/FALLBACKS.md) |
+| How fast is it? | Measured server-side with `backend/tools/bench_turns.py` (rules only, 30 calls): a call turn p50 **4.7 ms** (p95 6.0 ms); making the receipt (save + seal + PDF) p50 **462 ms**. The LLM is called only when the rules left a gap. | [docs/LATENCY.md](docs/LATENCY.md) |
+| How is it tested? | `cd backend && python -m pytest -q`: **1,003 tests**, no keys or network, about 2 minutes, independent of the date they are run. | [docs/TESTING.md](docs/TESTING.md) |
+| Can it scale past one laptop? | One setting each: `DATABASE_URL` (PostgreSQL; **the whole test suite passes on PostgreSQL 16**), `REDIS_URL` (PIN lockout and sign-outs shared by every instance), `BACKGROUND_JOBS=rq` (RQ worker with retries), `/metrics` for Prometheus with a provisioned Grafana dashboard, and `TELEPHONY_PROVIDER` (Twilio, or Exotel for Indian numbers). Every one falls back safely, and `docker compose -f docker-compose.yml -f deploy/docker-compose.scale.yml up` starts the whole stack. | [docs/SCALING.md](docs/SCALING.md) |
+| Does it hold up under load? | `backend/tools/load_test.py` against the real server: **100 whole calls from 20 simultaneous callers, 0 errors, 100/100 receipts exactly as said, an unbroken 100-line record book**, 121 whole calls a minute from one process. | [docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md#measured-load-test) |
+| Is it safe for real workers' data? | Consent first, nothing stored before a yes, PIN sessions (HMAC, rate-limited), local-only without a PIN, signed phone webhooks, redaction of OTP/bank/Aadhaar, delete with an untraceable tombstone, tamper-evident record book. | [docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md) |
+| Which real situations does it handle? | 40+ scenarios (card kept by the sarpanch, farm pause, no work by the due date, wages unpaid, confused or silent caller, Sarvam down, forged webhook ...), each with the test that proves it. | [docs/SCENARIOS.md](docs/SCENARIOS.md) |
+| How are answers understood? | Token-level word lists in five scripts, plus whole-reply phrases ("go ahead", "who are you?", "I need work", "hello, can you hear me?") matched only at the questions they answer, so "not ready" or "go to the panchayat" can never become a yes. | [docs/PHRASE-MATCHING.md](docs/PHRASE-MATCHING.md) |
+| What changed last? | v1.10.0: PostgreSQL option, Redis sign-in state, RQ background jobs, Prometheus metrics and Grafana, Twilio + Exotel telephony seam. v1.9.0: architecture with diagrams, real-world scenarios, production readiness, virtual load test. v1.8.x: whole-reply phrases, mid-call "who are you?" and "hello, can you hear me?", date-independent tests. | [CHANGES.md](CHANGES.md) |
 
 ## The Problem
 
@@ -80,7 +95,7 @@ Kaam Ki Rasid sits on the worker's side of the counter. The worker speaks, and t
 ### Working product
 
 •  *One command, no keys.* docker compose up runs the whole app. Sarvam AI and any OpenAI-compatible LLM are optional, with automatic fallback.
-•  *553 automated tests* cover the extractor, every call path in this README (failure paths included), confused and “say again” answers in all four languages, the time limits on Sarvam and the LLM, the PDF generator, the HTTP API, the helper sign-in, the server's safety checks, the record book, every deadline and letter, the phone line, and the language lock in all four languages.
+•  *1,003 automated tests* cover the extractor, the whole-reply phrases (each tested both ways), every call path in this README (failure paths included), confused and “say again” answers in all four languages, the time limits on Sarvam and the LLM, the PDF generator, the HTTP API, the helper sign-in, the server's safety checks, the record book, every deadline and letter, the phone line, and the language lock in all four languages.
 •  *Every outside service fails safely.* A failed Sarvam or LLM call never stops a call: the app carries on with the browser voice and the rules.
 •  *Privacy built in.* Consent first, OTP and PIN blanking, opt-in sharing, “मेरा डेटा हटाओ” with a spoken confirmation, and an optional helper PIN for the dashboard.
 •  *Proof anyone can check.* Each PDF carries a QR code. The check page it opens turns red if the receipt was changed after it was made, and shows no names or numbers.
@@ -101,7 +116,7 @@ The [pitch deck](docs/Kaam-Ki-Rasid-pitch-deck.pdf) covers the market, the cost 
 | Main task done by speaking | ✅ The whole request, read-back, correction and check-in run by voice |
 | One working flow, easy to start, no required secret keys | ✅ docker compose up, zero-key mode by default |
 | Demo video, 3 minutes or less | ✅ [YouTube demo](https://youtu.be/KbGw2zaIuYk) · script in [docs/demo-script.md](docs/demo-script.md) |
-| Pitch deck as a text-readable PDF | ✅ [docs/Kaam-Ki-Rasid-pitch-deck.pdf](docs/Kaam-Ki-Rasid-pitch-deck.pdf) |
+| Pitch deck as a text-readable PDF | ✅ [docs/Kaam-Ki-Rasid-pitch-deck.pdf](docs/Kaam-Ki-Rasid-pitch-deck.pdf) (Round 2 deck; the final-round deck is submitted separately) |
 | Public repository | ✅ This repo |
 
 ## Key Features
@@ -346,8 +361,13 @@ All optional. Put them in a `.env` file next to `docker-compose.yml` (see `.env.
 | `LLM_API_KEY` | — | Key for an OpenAI-compatible API |
 | `LLM_BASE_URL` | `https://api.openai.com/v1` | Base URL of that API |
 | `LLM_MODEL` | — | Model name (required with `LLM_API_KEY`) |
+| `DATABASE_URL` | — | `postgresql://user:pass@host:5432/db`: keep receipts and the record book in PostgreSQL instead of the SQLite file, shared by every app instance (needs `requirements-scale.txt`; see [docs/SCALING.md](docs/SCALING.md)) |
+| `REDIS_URL` | — | `redis://host:6379/0`: wrong-PIN lockout and signed-out sessions shared by every instance; falls back to the instance's memory if Redis is away |
+| `BACKGROUND_JOBS` | `thread` | `rq`: Twilio recording jobs go to an RQ worker (`rq worker kkr`) with retries; needs `REDIS_URL`. If Redis is away the job runs on a thread |
+| `METRICS_TOKEN` | — | If set, `/metrics` (Prometheus format) needs `Authorization: Bearer <token>`; if empty, only this computer and its local network may read it |
+| `TELEPHONY_PROVIDER` | `twilio` | `exotel`: calls the app places go through Exotel (Indian ExoPhone numbers). Needs `EXOTEL_SID`, `EXOTEL_API_KEY`, `EXOTEL_API_TOKEN`, `EXOTEL_CALLER_ID`, `EXOTEL_APP_ID` |
 | `HELPER_PIN` | — | If set, helpers must enter this PIN before the app shows receipts, starts calls or changes settings. A sign-in lasts 12 hours and survives a restart; changing the PIN signs everyone out. Five wrong PINs from one address lock sign-in there for five minutes. If empty, only this computer and the local network can use the app; a request that came through a tunnel or proxy gets a locked page (`403 helper_pin_needed` from the API) |
-| `SEED_SAMPLE_DATA` | `true` | Adds three labelled SAMPLE receipts (green / amber / red) on first start |
+| `SEED_SAMPLE_DATA` | `true` in `docker-compose.yml` and `.env.example`; `false` when run without them (`config.py`) | Adds three labelled SAMPLE receipts (green / amber / red) on first start |
 | `DEMO_TODAY` | — | Freezes “today” (`YYYY-MM-DD`) for a demo recording |
 | `TIMEZONE` | `Asia/Kolkata` | Time zone for receipts |
 | `SARVAM_BASE_URL` | `https://api.sarvam.ai` | Sarvam API address (advanced) |
@@ -382,7 +402,7 @@ Agent lines are spoken in the call's language (Hindi below; Odia, Telugu and Kan
 | 3 | **Read-back** | “Maine suna: Ramesh aur Sunita, gaon Rampur, 1 December, Mangalvar, se 14 din.” The job card is read one group at a time, digit by digit, then “Sahi hai?” | Each field is shown with an icon, and the job card is drawn as form boxes. On “na” the agent asks “Kya galat hai?” and re-asks only that field. “nahi, pandrah din” changes only the days and reads them back. |
 | 4 | **Farm-season check** | “… ko kheti ke mausam ki rok hai. Yeh rok … ko khatam hogi. Kya … se maang darj kar doon?” | If the start date falls in the state's pause window (state comes from the job-card prefix: `BH` / `JH` / `OR` / `AP` / `TS` / `KN`), the agent offers the day after the pause ends. |
 | 5 | **Proof** | “Maang record ho gayi, rasid number KKR-0001. Yeh aavedan panchayat mein dein aur tareekh wali mohar lagwayein.” then “Copy mazdoor union ko bhejein?” | Saves the audio, transcript, fields, exact IST time and a receipt ID that is never reused. Makes a one-page PDF in the call's script with a blank stamp box, shows a preview of the page (with Share/Download) and an upload button for a photo of the stamped copy. The copy goes to the union only on “haan”. |
-| 6 | **Deadline** | “8 December tak kaam milna chahiye. Na mile, to union ke saathi ko bataiye.” | Due date = the later of (request date + 15 days) and the start date. A countdown is shown. |
+| 6 | **Deadline** | “8 December tak kaam milna chahiye. Na mile, to union ke saathi ko bataiye.” | Due date = 15 days after the later of the request date and the start date asked for (`rules.py`). A countdown is shown. |
 | 7 | **Check-ins** | “Kaam mila?” | Dashboard buttons start the call 5 days before the due date and on it. On “haan” it asks and logs the days worked (green). On “na” on the due date it says “Aapko berozgari bhatta mil sakta hai” (red) and asks once: “Kya hum aapke liye bhatte ka aavedan aur shikayat ki chitthi bana dein?” Only “haan” drafts the allowance request and the complaint letter. “Na”, “rehne do”, cancel, silence, two unclear answers or hanging up draft nothing, and the agent gives the union and block-office numbers. It never promises money. |
 | 8 | **The rest of the law** | “Shikayat ki chitthi taiyaar hai aur union ko bhej di gayi. … Hum … ko phir call karenge.” | On that “haan”, the complaint letter is drafted with the allowance request and sent to the union, and the agent names the next clocks (looked into within 7 working days, resolved within 15). If a complaint is already under way, only the allowance request is offered. Later check-ins follow each clock; a “nahi” at the 15-day check drafts a letter to the District Programme Coordinator. Wage check-ins follow the 15-day wage clock. “ab call mat karo” stops every check-in call for that receipt. |
 

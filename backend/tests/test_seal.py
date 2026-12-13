@@ -318,7 +318,10 @@ def test_the_book_survives_a_restart(tmp_path):
     s.db.close()
     s2 = Store(tmp_path)
     assert _res(s2, rec)["result"] == "ok"
-    assert sqlite3.connect(str(tmp_path / "kaam-ki-rasid.db")).execute("SELECT COUNT(*) FROM chain").fetchone()[0] == 1
+    if config.DATABASE_URL:  # v1.9.1: the same suite also runs on PostgreSQL (app/db.py)
+        assert s2.db.execute("SELECT COUNT(*) FROM chain").fetchone()[0] == 1
+    else:
+        assert sqlite3.connect(str(tmp_path / "kaam-ki-rasid.db")).execute("SELECT COUNT(*) FROM chain").fetchone()[0] == 1
 
 
 def test_a_deleted_receipts_fingerprint_cannot_be_traced_back(book):

@@ -11,7 +11,7 @@ import logging
 
 import httpx
 
-from . import config
+from . import config, metrics
 from .prompts import SPEECH_CODES
 
 log = logging.getLogger("kkr.speech")
@@ -31,15 +31,20 @@ async def _capped(work, seconds: float, what: str):
     """v1.5.0: the whole Sarvam request (retries included) within `seconds`. A slow or unreachable Sarvam is a
     SpeechError like any other failure, so the caller falls back at once (it used to wait 25 s per attempt, and a
     network error came back as a 500)."""
+    dep = "sarvam_stt" if what == "speech-to-text" else "sarvam_tts"  # v1.9.1: each fallback counted (Prometheus)
     try:
         return await asyncio.wait_for(work, timeout=seconds)
     except SpeechError:
+        metrics.FALLBACKS.inc(dependency=dep, reason="error")
         raise
     except (asyncio.TimeoutError, httpx.TimeoutException):
+        metrics.FALLBACKS.inc(dependency=dep, reason="timeout")
         raise SpeechError(f"Sarvam {what} took longer than {seconds:g} s") from None
     except httpx.HTTPError as e:
+        metrics.FALLBACKS.inc(dependency=dep, reason="unreachable")
         raise SpeechError(f"Sarvam {what} unreachable: {type(e).__name__}") from None
     except ValueError as e:  # a reply that isn't the JSON we expect
+        metrics.FALLBACKS.inc(dependency=dep, reason="unreadable")
         raise SpeechError(f"Sarvam {what} sent an unreadable reply: {e}"[:300]) from None
 
 

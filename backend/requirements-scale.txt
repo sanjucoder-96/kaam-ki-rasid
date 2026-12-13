@@ -1,0 +1,7 @@
+# Optional: the scale-out backends (v1.10.0). Install on top of requirements.txt only when you use them:
+#   pip install -r requirements.txt -r requirements-scale.txt
+# DATABASE_URL -> PostgreSQL (psycopg 3); REDIS_URL -> shared sign-in state (redis); BACKGROUND_JOBS=rq -> RQ worker.
+# Versions as tested on 2026-12-13 (whole suite on PostgreSQL 16; Redis contract tests on fakeredis).
+psycopg[binary]==3.3.10
+redis==8.2.0
+rq==3.1.0

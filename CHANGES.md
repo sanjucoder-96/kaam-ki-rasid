@@ -1,5 +1,81 @@
 # Changes for the final round
 
+## Version 1.10.0 (13 Dec 2026): PostgreSQL, Redis, background workers, metrics, Twilio + Exotel
+
+On top of 1.9.0. 1,003 tests pass on Python 3.12 with SQLite, and the same suite passes on PostgreSQL 16.
+Every new backend is optional, switched on by one setting, and falls back safely. Guide: [docs/SCALING.md](docs/SCALING.md).
+
+- **PostgreSQL** (`DATABASE_URL`): `app/db.py` gives `store.py` a PostgreSQL connection (psycopg 3) that speaks its
+  SQL unchanged; one schema per data directory; record-book appends take a transaction-level advisory lock so two
+  instances can never fork the hash chain. The whole test suite passes on PostgreSQL 16.
+- **Redis sign-in state** (`REDIS_URL`, `app/authstate.py`): the five-wrong-PINs lockout is shared by every instance
+  (fixed window, `SET NX EX` + `INCR`), and signing out revokes the session everywhere, so a copied cookie stops
+  working. Every Redis call falls back to the instance's memory during an outage.
+- **Background workers** (`BACKGROUND_JOBS=rq`, `app/tasks.py`): Twilio recording start and delete run on an RQ
+  worker with retries (5 s, 30 s, 120 s) and a 60 s limit; if Redis is away the job runs on a thread instead.
+  RQ chosen over Celery (more machinery than these jobs need) and ARQ (asyncio-only; these jobs are synchronous).
+- **Prometheus metrics** at `/metrics` (`app/metrics.py`, no new dependency): request latency histogram and counts
+  by route template, live calls, calls and receipts by channel and language, fallbacks by dependency and reason,
+  sign-ins, background jobs, build version. Local network or `METRICS_TOKEN` bearer only.
+- **Grafana**: `deploy/grafana/` provisions the Prometheus data source and a ten-panel service dashboard.
+- **One-command stack**: `docker compose -f docker-compose.yml -f deploy/docker-compose.scale.yml up --build` starts
+  the app, PostgreSQL 16, Redis 7, an RQ worker, Prometheus and Grafana. The plain `docker compose up` is unchanged.
+- **Telephony seam** (`TELEPHONY_PROVIDER`, `app/telephony.py`): Twilio (the full voice line, default) and Exotel, an
+  Indian carrier: places an outbound call into an Exotel call flow through Exotel's Voice API v1 `Calls/connect`.
+- Tests: `test_scale_v1100.py` (sign-in state on memory and Redis, two instances sharing a lockout and a sign-out,
+  Redis outage, RQ queue, thread fallback) and `test_telephony_v1100.py` (provider choice, Exotel request format,
+  failures without secrets), plus `test_metrics.py`.
+
+## Version 1.9.0 (13 Dec 2026): production-readiness docs, real-world scenarios, virtual load test
+
+On top of 1.8.1. 966 tests pass on Python 3.12.
+
+- **Virtual load test** `backend/tools/load_test.py`: starts the real server, runs N simultaneous virtual callers through
+  whole calls, then audits the database. Measured: 100 whole calls from 20 simultaneous callers, 0 errors, 100/100
+  receipts exactly as said, an unbroken 100-line record book, 121 whole calls a minute from one process.
+- **docs/ARCHITECTURE.md** rewritten with Mermaid diagrams: system context, components, one answer end to end, the call
+  state machine, the receipt lifecycle, the record book, concurrency model, deployment and the scale-out path.
+- **docs/SCENARIOS.md**: 40+ real-world situations (worker, messy conversation, job card, the law's clocks, trust,
+  infrastructure) and how each is handled, with the test that proves it.
+- **docs/PRODUCTION-READINESS.md**: security and access, privacy and consent, data integrity, reliability, the measured
+  load test and operations, each control mapped to code and tests.
+- The API reports version 1.9.0.
+
+## Version 1.8.1 (13 Dec 2026): mid-call "who are you?" and "hello, can you hear me?"
+
+On top of 1.8.0. 966 tests pass on Python 3.12 (61 new).
+
+- **"आप कौन हो?" in the middle of the details** (the 12 Dec off-script check got "Sorry, I didn't understand" and a
+  strike): at the details questions the agent now says who it is, then asks the same question again, free twice per
+  question. Still only at consent or the details questions, never as a yes at the read-back. 16 more variants:
+  "आप कौन हो", "तुम कौन हो", "यह सरकारी है क्या", "sarkari hai kya", "who are you people" ...
+- **"Hello, can you hear me?"** at any question (`HEARING_CHECKS`, 34 phrases in hi/Hinglish/en/te/kn/od) asks for the
+  question again, free twice per question, like "फिर से बोलिए". Whole replies only: "hello, my name is Ramesh" still gives
+  the name and "hello, yes" is still a yes.
+
+## Version 1.8.0 (13 Dec 2026): audit-ready docs, more phrases, date-independent tests
+
+Built on `main` of 13 Dec (1.7.0, the 12 Dec consent/follow-up commit and the 13 Dec call-screen refresh), which it
+includes. 905 tests pass on Python 3.12 (607 on `main` once its date bug is fixed, plus 298 new).
+
+- **Tests no longer depend on the day they are run.** On `main`, four phone tests failed from 13 Dec to 3 Jan: "today + 2"
+  fell in the sample Bihar farm pause (15 Dec to 5 Jan), the call moved the start date past it, and the date check
+  failed. `tests/test_phone.py::start_date` now picks a date outside every sample pause (test change only).
+- **More whole-reply phrases, each tested both ways** (`nlu/lexicon.py`, `tests/test_phrases_v180.py`, see
+  `docs/PHRASE-MATCHING.md`): 69 more complete yes-replies at yes/no questions ("yes please", "please go ahead",
+  "let's start", "that's correct", "I agree", and English written in Devanagari by the speech-to-text: "श्योर",
+  "ऑफ़ कोर्स", "करेक्ट"); 57 more consent-time questions answered with who we are ("who is this?", "is this a
+  government service?", "why record?", "कौन बोल रहा है?", "रिकॉर्ड क्यों करोगे?", "మీరు ఎవరు?", "ನೀವು ಯಾರು?", "ଆପଣ କିଏ?"); and 53
+  phrases like "I need work" / "मुझे काम चाहिए" / "నాకు పని కావాలి" / "ನನಗೆ ಕೆಲಸ ಬೇಕು" / "ମୋତେ କାମ ଦରକାର" at the details question
+  now go straight to "What is your name?" instead of "Sorry, I didn't understand" and a strike. Bare "go", "not",
+  "right", "start" are still not yes-words; a phrase asked as a question ("sure?") is not a yes.
+- **Docs for judges and code auditors:** `docs/ARCHITECTURE.md`, `docs/FALLBACKS.md`, `docs/LATENCY.md`,
+  `docs/TESTING.md`, `docs/PHRASE-MATCHING.md`, and a "For Judges and Code Auditors" table at the top of the README.
+  README fixes: test badge (553 → 905), the deadline rule in the step table, the `SEED_SAMPLE_DATA` default, the
+  pitch-deck link labelled as the Round 2 deck.
+- **Latency benchmark:** `backend/tools/bench_turns.py` (whole calls through the HTTP API, rules only). Measured:
+  call turn p50 4.7 ms, p95 6.0 ms; receipt made (save + seal + PDF) p50 462 ms.
+
 ## Version 1.7.0 (11 Dec 2026): Sandeep's test findings, and the agent's voice in the call recording
 
 Built on `main` of 10 Dec, which it includes: 1.6.1 plus two commits (the Twilio trial-console set-up, and the allocation-deadline, wage-draft and extraction fixes). Each finding was reproduced with fresh fictional workers before it was changed. 586 tests pass (556 on `main`) on Python 3.12 and 3.13, and the browser suites pass in headless Chrome (the 1.6.0 and 1.6.1 ones with their demo dates moved a day for `main`'s deadline rule), with a new check that plays back a saved call recording.

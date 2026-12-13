@@ -1,0 +1,99 @@
+# Scale-out stack (v1.10.0): PostgreSQL, Redis, an RQ worker, Prometheus and Grafana around the same app image.
+#   docker compose -f docker-compose.yml -f deploy/docker-compose.scale.yml up --build
+# App: http://localhost:8080   Prometheus: http://localhost:9090   Grafana: http://localhost:3000 (admin / $GRAFANA_PASSWORD)
+# The plain `docker compose up` is untouched by this file. Set POSTGRES_PASSWORD, GRAFANA_PASSWORD and METRICS_TOKEN
+# in .env for anything beyond a laptop.
+services:
+  app:
+    build:
+      context: .
+      args:
+        WITH_SCALE: "true"
+    image: kaam-ki-rasid:scale
+    environment:
+      DATABASE_URL: postgresql://kkr:${POSTGRES_PASSWORD:-kkr-local}@postgres:5432/kkr
+      REDIS_URL: redis://redis:6379/0
+      BACKGROUND_JOBS: rq
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    build:                      # same image as the app (cached), so compose never tries to pull it
+      context: .
+      args:
+        WITH_SCALE: "true"
+    image: kaam-ki-rasid:scale
+    command: ["rq", "worker", "kkr", "--url", "redis://redis:6379/0"]
+    environment:
+      DATABASE_URL: postgresql://kkr:${POSTGRES_PASSWORD:-kkr-local}@postgres:5432/kkr
+      REDIS_URL: redis://redis:6379/0
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+      TWILIO_NUMBER: ${TWILIO_NUMBER:-}
+      PHONE_RECORD: ${PHONE_RECORD:-true}
+    volumes:
+      - kkr-data:/data
+    depends_on:
+      - app
+    healthcheck:
+      disable: true
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: kkr
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-kkr-local}
+      POSTGRES_DB: kkr
+    volumes:
+      - kkr-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kkr -d kkr"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - kkr-redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+    depends_on:
+      - app
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
+volumes:
+  kkr-pg:
+  kkr-redis:

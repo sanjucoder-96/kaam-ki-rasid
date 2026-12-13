@@ -51,6 +51,27 @@ HELPER_PIN = _env("HELPER_PIN")
 
 SEED_SAMPLE_DATA = _env("SEED_SAMPLE_DATA", "false").lower() in ("1", "true", "yes")
 
+# v1.9.1: scale-out backends, all optional (pip install -r requirements-scale.txt). Empty = the single-box defaults.
+DATABASE_URL = _env("DATABASE_URL")   # postgresql://user:pass@host:5432/kkr -> PostgreSQL instead of the SQLite file
+REDIS_URL = _env("REDIS_URL")         # redis://host:6379/0 -> sign-in state (PIN lockout, sign-outs) shared by every instance
+# Where background jobs (Twilio recording start/delete) run: "thread" (in the app, the default) or "rq" (an RQ worker,
+# needs REDIS_URL and a running `rq worker kkr`). Kept separate from REDIS_URL so Redis alone never strands a job.
+BACKGROUND_JOBS = _env("BACKGROUND_JOBS", "thread").lower()
+
+# v1.10.0: which carrier places outgoing calls: "twilio" (default, the full voice line) or "exotel" (Indian numbers;
+# rings the worker into an Exotel call flow). See app/telephony.py and docs/SCALING.md.
+TELEPHONY_PROVIDER = _env("TELEPHONY_PROVIDER", "twilio").lower()
+EXOTEL_SID = _env("EXOTEL_SID")              # account SID (Exotel dashboard > API settings)
+EXOTEL_API_KEY = _env("EXOTEL_API_KEY")
+EXOTEL_API_TOKEN = _env("EXOTEL_API_TOKEN")
+EXOTEL_CALLER_ID = _env("EXOTEL_CALLER_ID")  # your ExoPhone (Indian virtual number)
+EXOTEL_APP_ID = _env("EXOTEL_APP_ID")        # the call flow to run (App Bazaar > My Apps)
+EXOTEL_HOST = _env("EXOTEL_HOST", "api.exotel.com")
+
+# v1.9.1: who may read the Prometheus metrics at /metrics. Set: requests with "Authorization: Bearer <token>".
+# Empty: this computer and its local network only (a Prometheus container next to the app is on that network).
+METRICS_TOKEN = _env("METRICS_TOKEN")
+
 # Where phones can reach this app (e.g. https://kkr.example.org): the QR code on each receipt opens
 # <PUBLIC_URL>/v/<receipt>. Can also be set in the app (Settings). Empty: the address the helper used.
 PUBLIC_URL = _env("PUBLIC_URL").rstrip("/")
