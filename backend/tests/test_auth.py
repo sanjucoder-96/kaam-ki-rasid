@@ -110,8 +110,13 @@ def test_wrong_pin_is_rate_limited(pin):
 
 
 def test_calls_do_not_share_a_lock():
-    a, b = main._lock_for("call-a"), main._lock_for("call-b")
-    assert a is not b and main._lock_for("call-a") is a
-    with a:
-        assert b.acquire(blocking=False)
-        b.release()
+    # v1.11.0: _lock_for(cid) is a context manager per call (with CALL_STATE=redis, a distributed lock as well).
+    import threading
+    got_b = []
+    with main._lock_for("call-a"):
+        assert main._calls._local_lock("call-a").locked()        # call-a is held ...
+        t = threading.Thread(target=lambda: main._lock_for("call-b").__enter__() or got_b.append(True))
+        t.start()
+        t.join(5)
+        assert got_b == [True]                                     # ... and call-b is not blocked by it
+    assert not main._calls._local_lock("call-a").locked()

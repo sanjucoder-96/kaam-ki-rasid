@@ -1,4 +1,4 @@
-import { api, uploadFile } from './api.js?v=1.7.0';
+import { api, idempotencyKey, uploadFile } from './api.js?v=1.11.0';
 import { Voice, support } from './voice.js?v=1.7.0';
 import { t, lang as uiLang, HTML_LANG } from './i18n.js?v=1.7.0';  // v4-lang
 
@@ -7,7 +7,6 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // An icon from the sprite in index.html (decorative: the text next to it says the same).
 const ic = (name) => `<svg class="ic" aria-hidden="true"><use href="#i-${name}"/></svg>`;
-const uiText = (en, hi) => (S.uiLang === 'hi' ? hi : en);
 const MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MONTHS_HI = ['जनवरी', 'फ़रवरी', 'मार्च', 'अप्रैल', 'मई', 'जून', 'जुलाई', 'अगस्त', 'सितंबर', 'अक्टूबर', 'नवंबर', 'दिसंबर'];
 const DAYS_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -113,7 +112,6 @@ function toast(msg, warn = false, ms = 4200) {
 // ------------------------------------------------------------ state
 const S = {
   config: null,
-  uiLang: (() => { try { return localStorage.getItem('kkr-ui-lang') === 'hi' ? 'hi' : 'en'; } catch { return 'en'; } })(),
   keys: '',      // keypad digits typed so far
   keypad: null,  // what the keypad can answer now: yes_no | days | start_date | job_card (phone.hint_for)
   lang: 'hi',      // the call's language: changes only when the caller asks out loud, or from the language menu
@@ -226,89 +224,23 @@ async function boot() {
   if (mode === 'browser' && !support.recognition) hints.push('This browser has no speech recognition: use Chrome, or type replies in the helper box.');
   if (hints.length) $('#precall-hint').textContent = hints.join(' ');
   bindUI();
-  bindUiToggle();
-  applyUiLanguage(false);
   renderLangSeg();  // v4-lang
   applyPrefsToForm();
 }
 
-function bindUiToggle() {
-  const box = $('#ui-lang-toggle');
-  if (!box) return;
-  box.addEventListener('click', (e) => {
-    const btn = e.target.closest('button[data-ui]');
-    if (!btn || btn.dataset.ui === S.uiLang) return;
-    S.uiLang = btn.dataset.ui === 'hi' ? 'hi' : 'en';
-    try { localStorage.setItem('kkr-ui-lang', S.uiLang); } catch { /* ignore */ }
-    applyUiLanguage(true);
-  });
-}
-
-function applyUiLanguage(refreshViews = true) {
-  const hi = S.uiLang === 'hi';
-  document.documentElement.lang = hi ? 'hi' : 'en';
-  document.documentElement.dataset.uiLang = S.uiLang;
-  document.title = uiText('Kaam Ki Rasid', 'काम की रसीद');
-  document.querySelectorAll('#ui-lang-toggle button[data-ui]').forEach((b) => {
-    b.setAttribute('aria-pressed', String(b.dataset.ui === S.uiLang));
-  });
-  document.querySelectorAll('[data-en][data-hi]').forEach((el) => {
-    el.textContent = hi ? el.dataset.hi : el.dataset.en;
-  });
-  if (S.config) renderModes();
-  renderLangSeg();
-  applyCallLang();
-  renderKeypad();
-  if (S.lastFields && Object.keys(S.lastFields).length && $('#readback') && !$('#incall').hidden) {
-    renderSteps(S.kind === 'request' ? S.state : null);
-  }
-  if (!refreshViews) return;
-  if (!$('#view-dash').hidden) loadDash();
-  if (!$('#view-settings').hidden) loadSettings();
-}
-
 function renderModes() {
   const c = S.config;
-  const voiceLabel = c.voice === 'sarvam'
-    ? uiText('Sarvam AI voice', 'सर्वम AI आवाज़')
-    : uiText('Browser voice', 'ब्राउज़र आवाज़');
-  const ex = c.extractor === 'rules'
-    ? uiText('Rule-based', 'नियम आधारित')
-    : uiText(`AI · ${c.extractor}`, `AI · ${c.extractor}`);
-  $('#modes').innerHTML = (c.demo_today ? `<span class="mode mode-demo" title="DEMO_TODAY">${uiText('Demo', 'डेमो')} <b>${esc(fmtDateShort(c.today))}</b></span>` : '')
-    + `<span class="mode">${esc(voiceLabel)}</span><span class="mode">${esc(ex)}</span>`;
+  const voiceLabel = c.voice === 'sarvam' ? 'Sarvam AI voice' : 'Browser voice';
+  const ex = c.extractor === 'rules' ? 'Rule-based fields' : `LLM fields · ${c.extractor}`;
+  // "Demo date" must be gone from the header on the day (the playbook checks for it)
+  $('#modes').innerHTML = (c.demo_today ? `<span class="mode mode-demo" title="DEMO_TODAY is set">Demo date <b>${esc(fmtDateShort(c.today))}</b></span>` : '')
+    + `<span class="mode">${voiceLabel}</span><span class="mode">${esc(ex)}</span>`;
   const d = c.today ? parseISO(c.today) : new Date();
-  const hsDate = $('#hs-date');
-  if (hsDate) hsDate.textContent = `${DAYS_EN[d.getDay()]} ${d.getDate()} ${MONTHS_EN[d.getMonth()]}`;
-}
-
-function setNavOpen(open) {
-  const nav = document.querySelector('[data-twostep-nav]');
-  if (!nav) return;
-  nav.dataset.navStatus = open ? 'active' : 'not-active';
-  const btn = nav.querySelector('[data-nav-toggle="toggle"]');
-  const panel = $('#nav-panel');
-  if (btn) btn.setAttribute('aria-expanded', String(open));
-  if (panel) panel.setAttribute('aria-hidden', String(!open));
-}
-
-function bindTwoStepNav() {
-  const nav = document.querySelector('[data-twostep-nav]');
-  if (!nav) return;
-  nav.querySelectorAll('[data-nav-toggle]').forEach((el) => {
-    el.addEventListener('click', () => {
-      const mode = el.dataset.navToggle;
-      setNavOpen(mode === 'toggle' ? nav.dataset.navStatus !== 'active' : false);
-    });
-  });
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && nav.dataset.navStatus === 'active') setNavOpen(false);
-  });
+  $('#hs-date').textContent = `${DAYS_EN[d.getDay()]} ${d.getDate()} ${MONTHS_EN[d.getMonth()]}`;
 }
 
 // ------------------------------------------------------------ navigation
-function show(view, scrollTop = true) {
-  setNavOpen(false);
+function show(view) {
   for (const v of ['call', 'dash', 'settings']) {
     $(`#view-${v}`).hidden = v !== view;
     $(`#tab-${v}`).classList.toggle('is-active', v === view);
@@ -316,23 +248,12 @@ function show(view, scrollTop = true) {
   if (view === 'dash') loadDash();
   if (view === 'settings') loadSettings();
   phoneWatch(view === 'dash');
-  if (scrollTop) window.scrollTo({ top: 0, behavior: 'smooth' });
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 function bindUI() {
-  bindTwoStepNav();
   document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => show(b.dataset.view)));
-  document.querySelectorAll('[data-goto]').forEach((b) => b.addEventListener('click', (e) => {
-    const href = b.getAttribute('href');
-    if (href && href.startsWith('#') && href.length > 1) {
-      e.preventDefault();
-      show(b.dataset.goto, false);
-      const target = $(href);
-      if (target) target.scrollIntoView({ behavior: 'smooth' });
-      return;
-    }
-    show(b.dataset.goto);
-  }));
+  document.querySelectorAll('[data-goto]').forEach((b) => b.addEventListener('click', () => show(b.dataset.goto)));
   bindLangSeg();  // v4-lang
   $('#dial-btn').addEventListener('click', () => startCall({ kind: 'request' }));
   $('#again-btn').addEventListener('click', resetToPrecall);
@@ -383,34 +304,25 @@ function bindUI() {
 }
 
 function renderSubChip() {
-  const on = S.uiLang === 'hi';
-  const roman = S.callId && S.lang !== 'hi' ? uiText('Subtitles: English', 'उपशीर्षक: अंग्रेज़ी') : uiText('Subtitles: Hinglish', 'उपशीर्षक: हिंग्लिश');
-  $('#sub-chip').textContent = { roman, en: uiText('Subtitles: English', 'उपशीर्षक: अंग्रेज़ी'), off: on ? 'उपशीर्षक: बंद' : 'Subtitles: Off' }[prefs.subs];
+  // only Hindi lines have a Hinglish (romanised) subtitle; the other languages show English
+  const roman = S.callId && S.lang !== 'hi' ? 'Aa English' : 'Aa Hinglish';
+  $('#sub-chip').textContent = { roman, en: 'Aa English', off: 'Aa off' }[prefs.subs];
 }
 
 // ------------------------------------------------------------ v4-lang: languages
-const LANG_NAMES = {
-  hi: { en: 'Hindi', hi: 'हिन्दी' },
-  od: { en: 'Odia', hi: 'उड़िया' },
-  te: { en: 'Telugu', hi: 'तेलुगु' },
-  kn: { en: 'Kannada', hi: 'कन्नड़' },
-};
+// The picker before a call, and the menu under the language chip during one. A call's language changes only
+// when the caller asks out loud ("Telugu lo matladandi") or the helper picks it here: never by guessing.
+const LANG_EXTRA = { hi: '+ भोजपुरी · मगही · मैथिली' };  // Hindi also understands these (Sarvam, or typed)
 
 function letterName(k, l) { return [LETTER_NAME[k] ? t(l, `l_${k}`) : k, (LETTER_NAME[k] || [k, k])[1]]; }
 
 function renderLangSeg() {
-  const langs = S.config?.languages || [
-    { code: 'hi', en: 'Hindi', html: 'hi' },
-    { code: 'od', en: 'Odia', html: 'or' },
-    { code: 'te', en: 'Telugu', html: 'te' },
-    { code: 'kn', en: 'Kannada', html: 'kn' },
-  ];
+  const langs = S.config?.languages;
+  if (!langs?.length) return;  // an older server: keep the buttons in index.html
   if (!langs.some((l) => l.code === S.pickLang)) S.pickLang = langs[0].code;
   applyPickLang();
-  $('#lang-seg').innerHTML = langs.map((l) => {
-    const label = S.uiLang === 'hi' ? (LANG_NAMES[l.code]?.hi || l.label || l.en) : (l.en || LANG_NAMES[l.code]?.en || l.code);
-    return `<button type="button" role="radio" data-lang="${esc(l.code)}" aria-checked="${l.code === S.pickLang}" tabindex="${l.code === S.pickLang ? 0 : -1}">${esc(label)}</button>`;
-  }).join('');
+  $('#lang-seg').innerHTML = langs.map((l) => `<button type="button" role="radio" data-lang="${esc(l.code)}" aria-checked="${l.code === S.pickLang}"
+    tabindex="${l.code === S.pickLang ? 0 : -1}"><span class="lang-native" lang="${esc(l.html)}">${esc(l.label)}</span><small>${esc(l.en)}</small>${LANG_EXTRA[l.code] ? `<small lang="hi">${esc(LANG_EXTRA[l.code])}</small>` : ''}</button>`).join('');
 }
 
 function pickLanguage(code, focus = false) {
@@ -437,9 +349,15 @@ function bindLangSeg() {
   });
 }
 
+// Before a call: the dial button and the handset's screen speak the picked language
 function applyPickLang() {
-  const dl = $('#dial-btn .dial-label');
-  if (dl) dl.textContent = uiText('Start Call', 'कॉल शुरू करें');
+  const l = uiLang(S.pickLang);
+  const h = HTML_LANG[l];
+  $('#dial-btn .dial-label').innerHTML = `${inLang(t(l, 'call'), l)} · Call`;
+  const name = $('.hs-pre .hs-name');
+  if (name) { name.textContent = t(l, 'brand'); name.setAttribute('lang', h); }
+  const soft = $('.hs-soft-pre');
+  if (soft) soft.innerHTML = `☎ ${inLang(t(l, 'call'), l)} · Call`;
 }
 
 function renderLangMenu() {
@@ -481,25 +399,31 @@ function bindLangMenu() {
   });
 }
 
+// Everything on the call screen that speaks the call's language follows it (the helper's own words stay English).
 function applyCallLang() {
   const l = S.lang;
   const h = HTML_LANG[l];
   const chip = $('#lang-chip');
-  if (chip) {
-    chip.textContent = S.uiLang === 'hi' ? (LANG_NAMES[l]?.hi || langLabel(l)) : (langInfo(l)?.en || LANG_NAMES[l]?.en || l);
-    chip.setAttribute('aria-label', `Call language: ${langInfo(l)?.en || l}. Change`);
-  }
-  const rb = $('#rb-title');
-  if (rb) rb.textContent = uiText('Captured details', 'दर्ज की गई जानकारी');
-  const inp = $('#say-input');
-  if (inp) {
-    inp.setAttribute('lang', h);
-    inp.placeholder = uiText('Type what the caller says…', 'जो बोला गया, यहाँ लिखें…');
-  }
-  const del = $('#say-delete');
-  if (del) del.textContent = uiText('Delete my data', 'मेरा डेटा हटाओ');
+  chip.textContent = langLabel(l);
+  chip.setAttribute('lang', h);
+  chip.setAttribute('aria-label', `Call language: ${langInfo(l)?.en || l}. Change`);
+  const brand = $('.agent-label .dv');
+  if (brand) { brand.textContent = t(l, 'brand'); brand.setAttribute('lang', h); }
+  const you = $('.slip-label .dv');
+  if (you) { you.textContent = t(l, 'you'); you.setAttribute('lang', h); }
+  // the handset during and after the call
+  const hsIn = $('.hs-in .hs-name');
+  if (hsIn) { hsIn.textContent = t(l, 'brand'); hsIn.setAttribute('lang', h); }
+  const hsAfter = $('.hs-after .hs-name');
+  if (hsAfter) { hsAfter.textContent = t(l, 'mic_off'); hsAfter.setAttribute('lang', h); }
+  const softAfter = $('.hs-soft-after');
+  if (softAfter) softAfter.innerHTML = `☎ ${inLang(t(l, 'new_call'), l)} · New call`;
+  $('#rb-title').innerHTML = `${inLang(t(l, 'heard'), l)} <span>What I heard · read-back</span>`;
+  $('#say-input').setAttribute('lang', h);
+  $('#say-input').placeholder = `Type what the caller says… / ${t(l, 'type_here')}`;
+  $('#say-delete').innerHTML = `“${inLang(t(l, 'delete_phrase'), l)}”`;
   renderSubChip();
-  if ($('#lang-menu') && !$('#lang-menu').hidden) renderLangMenu();
+  if (!$('#lang-menu').hidden) renderLangMenu();
 }
 
 // ------------------------------------------------------------ the call
@@ -573,7 +497,7 @@ function setHold(on, resume = true) {
   const chip = $('#hold-chip');
   if (chip) {
     chip.setAttribute('aria-pressed', String(S.hold));
-    chip.textContent = S.hold ? uiText('Resume (H)', 'जारी रखें (H)') : uiText('Hold (H)', 'रोकें (H)');
+    chip.textContent = S.hold ? '▶ Go on (H)' : '⏸ Hold (H)';
   }
   if (S.hold) {
     if (S.listening) voice.abort();  // listenTurn sees "aborted" and goes idle (shown as on hold)
@@ -612,10 +536,7 @@ async function handle(resp) {
   S.keypad = resp.keypad || null;
   S.keys = '';
   renderKeypad();
-  S.state = resp.state;
-  $('#call-state').textContent = S.uiLang === 'hi'
-    ? (STATE_LABEL_HI[resp.state] || STATE_LABEL[resp.state] || resp.state)
-    : (STATE_LABEL[resp.state] || resp.state);
+  $('#call-state').textContent = STATE_LABEL[resp.state] || resp.state;
   if (S.kind === 'request') renderFields(resp.fields, resp.focus);
   renderSuggestions(resp.suggestions || []);
   if (resp.request) S.request = resp.request;
@@ -674,32 +595,18 @@ function renderCaller(fin, inter) {
   $('#caller-text').innerHTML = `${esc(fin)} <span class="interim">${esc(inter)}</span>`.trim() || '<span class="muted">…</span>';
 }
 
-const STATE_LABEL_HI = {
-  CONSENT: 'सहमति', REQUEST: 'माँग विवरण', ASK: 'जानकारी पूछना', READBACK: 'पढ़कर सुनाना',
-  WHICH_WRONG: 'क्या ग़लत है?', FIELD_CONFIRM: 'सुधार पुष्टि', ANYTHING_ELSE: 'कुछ और?',
-  PAUSE_OFFER: 'कृषि मौसम जाँच', SHARE: 'प्रमाण सहेजा गया', CALLBACK: 'अधूरी कॉल — कॉलबैक?',
-  JOBCARD_PHOTO: 'जॉब कार्ड फ़ोटो', CHECKIN_ASK: 'जाँच कॉल', CHECKIN_DAYS: 'जाँच: कार्य दिवस',
-  DELETE_CONFIRM: 'डेटा हटाएँ?', ENDED: 'कॉल समाप्त', GRIEVANCE_OFFER: 'शिकायत पत्र?',
-  REFUSAL_OFFER: 'प्रखंड आवेदन?', RETURNING: 'लौटने वाले कॉलर', RETURNING_NEW: 'नई माँग?',
-};
-
 const MIC_EN = {
-  idle: 'Tap to talk', listening: 'Listening — stops after quiet pause', speaking: 'Speaking — tap to interrupt',
+  idle: 'Tap to talk', listening: 'Listening — stops after 1.5 s of quiet', speaking: 'Speaking — tap to interrupt',
   thinking: 'Processing', off: 'Call ended',
-};
-const MIC_HI = {
-  idle: 'बोलने के लिए टैप करें', listening: 'बोलिए — सुन रहे हैं', speaking: 'बोल रहे हैं — रोकने के लिए टैप करें',
-  thinking: 'समझ रहे हैं…', off: 'कॉल समाप्त',
 };
 function setMic(state) {
   const m = $('#mic-btn');
   if (state === 'idle' && S.hold && !S.ended) state = 'hold';
   m.dataset.state = state;
-  const cap = state === 'hold'
-    ? uiText('On hold — press H or tap mic to resume', 'होल्ड पर — जारी रखने के लिए H दबाएँ या माइक टैप करें')
-    : (S.uiLang === 'hi' ? (MIC_HI[state] || '') : (MIC_EN[state] || ''));
+  const cap = state === 'hold' ? `${t(S.lang, 'mic_idle')} · On hold: press H or tap the mic to go on`
+    : (MIC_EN[state] ? `${t(S.lang, `mic_${state}`)} · ${MIC_EN[state]}` : '');  // v4-lang: the call's language
   $('#mic-caption').textContent = cap;
-  $('#mic-caption').setAttribute('lang', S.uiLang === 'hi' ? 'hi' : 'en');
+  $('#mic-caption').setAttribute('lang', HTML_LANG[S.lang]);
 }
 
 function onMic() {
@@ -762,20 +669,12 @@ const KEY_HINT = {  // v4-lang: the first line comes in the call's language (i18
   job_card: 'job card digits, * between groups, # at the end',
 };
 
-const KEY_HINT_HI = {
-  yes_no: '1 = हाँ, 2 = नहीं',
-  days: 'दिनों की संख्या दबाएँ, फिर #',
-  start_date: 'तारीख़ और महीना, फिर #: जैसे 1 4 1 2 # = 14 दिसंबर',
-  job_card: 'जॉब कार्ड के अंक, बीच में *, अंत में #',
-};
-
 function renderKeypad() {
-  const hint = S.keypad
-    ? (S.uiLang === 'hi' ? KEY_HINT_HI[S.keypad] : KEY_HINT[S.keypad])
-    : uiText('Speech answer recommended for names and village', 'नाम और गाँव के लिए बोलकर जवाब दें');
-  $('#keypad-hint').textContent = hint || '';
+  const h = KEY_HINT[S.keypad] ? [t(S.lang, `kp_${S.keypad}`), KEY_HINT[S.keypad]]
+    : [t(S.lang, 'kp_speech'), 'this answer needs speech (names, village)'];
+  $('#keypad-hint').innerHTML = `${inLang(h[0], S.lang)} <small>${esc(h[1])}</small>`;
   $('#keypad-buf').textContent = S.keys || '';
-  $('#keypad').dataset.kp = S.keypad || '';
+  $('#keypad').dataset.kp = S.keypad || '';  // labels the keys that answer this question (yes / no / send)
 }
 
 function pressKey(k) {
@@ -806,7 +705,8 @@ async function sendTurn(body) {
   else if (body.event) logLine('caller', body.event === 'no_speech' ? '(silence)' : '(unclear audio)');
   let resp;
   try {
-    resp = await api(`/api/calls/${S.callId}/turn`, { method: 'POST', body });
+    resp = await api(`/api/calls/${S.callId}/turn`,
+                     { method: 'POST', body, headers: { 'Idempotency-Key': idempotencyKey() }, retries: 2 });
   } catch (e) {
     S.busy = false;
     if (e.status === 404) { callLost(); return; }
@@ -964,13 +864,12 @@ function stepEn(st) {
 function timelineHTML(r, min = 3) {
   const steps = r.steps || [];
   if (steps.length < min) return '';
-  return `<ol class="steps" aria-label="Deadlines">${steps.map((st) => {
+  return `<ol class="steps" aria-label="Deadlines in the Act">${steps.map((st) => {
     const en = stepEn(st);
-    const hi = STEP_LABEL[st.key] ? t(r.lang, `s_${st.key}`) : st.key;
-    const extra = st.key === 'grievance' && st.reg_no ? ` · ${esc(st.reg_no)}` : (st.estimated ? ` · ${uiText('est.', 'अनुमानित')}` : '');
-    const lbl = S.uiLang === 'hi' ? hi : en;
+    const hi = STEP_LABEL[st.key] ? t(r.lang, `s_${st.key}`) : st.key;  // v4-lang: the receipt's language
+    const extra = st.key === 'grievance' && st.reg_no ? ` · ${esc(st.reg_no)}` : (st.estimated ? ' · est.' : '');
     return `<li class="st st-${esc(st.state)}" title="${esc(st.law || '')}"><span class="st-dot" aria-hidden="true">${STEP_MARK[st.state] || ''}</span>
-      <b>${esc(lbl)}</b><span class="st-date">${esc(fmtDateShort(st.date))}${extra}</span>
+      <b lang="${HTML_LANG[uiLang(r.lang)]}" translate="no">${esc(hi)}</b><small>${esc(en)}</small><span class="st-date">${esc(fmtDateShort(st.date))}${extra}</span>
       <span class="sr-only">${{ done: 'done', late: 'deadline missed', next: 'next', later: 'later' }[st.state] || ''}</span></li>`;
   }).join('')}</ol>`;
 }
@@ -1093,16 +992,15 @@ function jobCardBoxes(groups) {
 }
 
 function fieldValue(key, f) {
-  const hi = S.uiLang === 'hi';
   switch (key) {
-    case 'names': return f.names?.length ? (hi ? namesText(f.names, false) : esc(f.names.map((n) => n.roman || n.name).join(', '))) : null;
+    case 'names': return f.names?.length ? namesText(f.names) : null;
     case 'job_card':
       if (f.job_card) return jobCardBoxes(f.job_card_groups || []);
-      if (f.card_held) return `${ic('alert')} ${uiText('With panchayat — number pending', t(S.lang, 'card_held'))}`;
-      return f.job_card_photo ? `${ic('camera')} ${uiText('Photo attached — pending review', t(S.lang, 'photo_check'))}` : null;
-    case 'village': return f.village ? esc(hi ? f.village : (f.village_roman || f.village)) : null;
-    case 'start_date': return f.start_date ? esc(hi ? (f.start_date_local || f.start_date_hi || f.start_date_en) : f.start_date_en) : null;
-    case 'days': return f.days ? `${f.days} ${uiText('days', t(S.lang, 'days_unit'))}` : null;
+      if (f.card_held) return `${ic('alert')} ${inLang(t(S.lang, 'card_held'), S.lang)}<span class="rom">with the panchayat — number to be added later</span>`;
+      return f.job_card_photo ? `${ic('camera')} ${inLang(t(S.lang, 'photo_check'), S.lang)}<span class="rom">photo attached — to be checked</span>` : null;
+    case 'village': return f.village ? `${esc(f.village)}${f.village_roman && f.village_roman !== f.village ? `<span class="rom">${esc(f.village_roman)}</span>` : ''}` : null;
+    case 'start_date': return f.start_date ? `${inLang(f.start_date_local || f.start_date_hi, S.lang)}<span class="rom">${esc(f.start_date_en)}</span>` : null;
+    case 'days': return f.days ? `${f.days} ${inLang(t(S.lang, 'days_unit'), S.lang)}<span class="rom">${f.days} days</span>` : null;
     case 'phone': return f.phone ? `<span class="mono">${esc(f.phone)}</span>` : null;
     default: return null;
   }
@@ -1110,40 +1008,38 @@ function fieldValue(key, f) {
 
 function renderFields(f, focus) {
   if (!f) return;
-  const labelsHi = { names: 'नाम', job_card: 'जॉब कार्ड', village: 'गाँव', start_date: 'शुरुआत की तारीख़', days: 'दिन', phone: 'फ़ोन नंबर' };
-  const labelsEn = { names: 'Names', job_card: 'Job card', village: 'Village', start_date: 'Start date', days: 'Days', phone: 'Phone' };
-  $('#rb-list').innerHTML = FIELD_META.map(([key, icon]) => {
-    const label = S.uiLang === 'hi' ? labelsHi[key] : labelsEn[key];
+  $('#rb-list').innerHTML = FIELD_META.map(([key, icon, en, localKey]) => {
+    const label = localKey ? `${en} · <span class="dv" lang="${HTML_LANG[S.lang]}">${esc(t(S.lang, localKey))}</span>` : en;
     const val = fieldValue(key, f);
     const raw = JSON.stringify(f[key] ?? null) + (key === 'job_card' ? String(f.job_card_photo) : '');
     const isNew = val && S.lastFields[key] !== undefined && S.lastFields[key] !== raw;
     S.lastFields[key] = raw;
     const isFocus = focus === key || (focus === 'all' && key !== 'phone');
     return `<div class="rb-row${isFocus ? ' is-focus' : ''}${isNew ? ' is-new' : ''}" data-f="${key}">
-      <dt><span class="rb-icon" aria-hidden="true">${ic(icon)}</span>${esc(label)}</dt>${val ? `<dd>${val}</dd>` : `<dd class="empty">${uiText('Pending', 'अभी बाकी')}</dd>`}</div>`;
+      <dt><span class="rb-icon" aria-hidden="true">${ic(icon)}</span>${label}</dt>${val ? `<dd>${val}</dd>` : '<dd class="empty">abhi nahi · not yet</dd>'}</div>`;
   }).join('');
 }
 
-// The steps of a request call, shown in the stage's call bar.
-const CALL_STEPS = [
-  ['Consent', 'सहमति', ['CONSENT']],
-  ['Details', 'विवरण', ['REQUEST', 'ASK', 'JOBCARD_PHOTO']],
-  ['Read-back', 'पुष्टि', ['READBACK', 'WHICH_WRONG', 'FIELD_CONFIRM', 'ANYTHING_ELSE', 'PAUSE_OFFER']],
-  ['Receipt', 'रसीद', ['SHARE', 'CALLBACK']],
-  ['Union copy', 'यूनियन कॉपी', ['ENDED']],
+// The steps of a request call, shown in the stage's call bar (a phone shows the state's name instead).
+const CALL_STEPS = [  // v4-lang: the small line under each step comes in the call's language (i18n.js steps)
+  ['Consent', ['CONSENT']],
+  ['Details', ['REQUEST', 'ASK', 'JOBCARD_PHOTO']],
+  ['Read-back', ['READBACK', 'WHICH_WRONG', 'FIELD_CONFIRM', 'ANYTHING_ELSE', 'PAUSE_OFFER']],
+  ['Receipt', ['SHARE', 'CALLBACK']],
+  ['Union copy', ['ENDED']],
 ];
 
 function renderSteps(state) {
   const ol = $('#callsteps');
   if (!state) { ol.innerHTML = ''; S.step = 0; return; }
-  const i = CALL_STEPS.findIndex((st) => st[2].includes(state));
-  if (i >= 0 && !(state === 'ENDED' && !S.rid)) S.step = i;
+  const i = CALL_STEPS.findIndex((st) => st[1].includes(state));
+  if (i >= 0 && !(state === 'ENDED' && !S.rid)) S.step = i;  // a delete question or an early hang-up keeps the step
   const now = state === 'ENDED' && S.rid ? CALL_STEPS.length : (S.step || 0);
-  ol.innerHTML = CALL_STEPS.map(([en, hi], k) => {
+  const local = t(S.lang, 'steps');
+  ol.innerHTML = CALL_STEPS.map(([en], k) => {
     const cls = k < now ? 'is-done' : (k === now ? (state === 'CALLBACK' ? 'is-warn' : 'is-now') : '');
-    const lbl = S.uiLang === 'hi' ? hi : en;
     return `<li class="cs ${cls}"${k === now ? ' aria-current="step"' : ''}><span class="cs-dot">${k < now ? ic('check') : k + 1}</span>
-      <span class="cs-label">${esc(lbl)}</span></li>`;
+      <span class="cs-label"><b>${en}</b><small lang="${HTML_LANG[S.lang]}">${esc(local[k])}</small></span></li>`;
   }).join('');
 }
 
@@ -1164,11 +1060,8 @@ function renderCase(r) {
 }
 
 function renderSuggestions(list) {
-  $('#suggestions').innerHTML = list.map((s, i) => {
-    const main = S.uiLang === 'hi' ? esc(s.text) : esc(s.en || s.text);
-    const sub = S.uiLang === 'hi' && s.en ? `<small lang="en">${esc(s.en)}</small>` : '';
-    return `<button type="button" data-i="${i}" title="${esc(s.text)}">${main}${sub}</button>`;
-  }).join('') || `<span class="muted small">${uiText('Speak now, or type below.', 'बोलें, या नीचे लिखें।')}</span>`;
+  $('#suggestions').innerHTML = list.map((s, i) => `<button type="button" data-i="${i}" lang="${HTML_LANG[S.lang]}" title="${esc(s.text)}">${esc(s.text)}<small lang="en">${esc(s.en || '')}</small></button>`).join('')
+    || '<span class="muted small">Speak, or type below.</span>';
   $('#suggestions').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => sendText(list[Number(b.dataset.i)].text)));
 }
 
@@ -1189,59 +1082,58 @@ function receiptHTML(r, { live }) {
   const stampDate = `${String(cp.d).padStart(2, '0')} ${MONTHS_EN[cp.mo].toUpperCase()} ${cp.y}`;
   // v1.6.0: a receipt saved while the job card is held is still a dated receipt ("recorded"), not a call cut short
   const incomplete = r.display_status === 'incomplete' && !r.card_held;
-  const pillLabel = (c) => (S.uiLang === 'hi' ? STATUS[c].hi : STATUS[c].en);
-  const dueTitle = uiText(incomplete ? 'Incomplete request' : 'Work request recorded', incomplete ? 'अधूरी माँग' : 'काम की माँग दर्ज');
   let due = '';
   if (r.display_status === 'work_given') {
-    due = `<div class="due is-green"><div class="due-count">✓</div><div class="due-text"><b>${pillLabel('green')}</b>${r.days_worked ? ` — ${r.days_worked} ${uiText('days logged', 'दिन दर्ज')}` : ''}</div></div>`;
+    due = `<div class="due is-green"><div class="due-count">✓</div><div class="due-text"><b>${L('st_green')}</b> · work given${r.days_worked ? ` — ${r.days_worked} days logged` : ''}</div></div>`;
   } else if (r.display_status === 'overdue' && r.days_left >= 0) {
-    due = `<div class="due is-red"><div class="due-count">!</div><div class="due-text"><b>${uiText('No work given at check-in', 'जाँच में काम नहीं मिला')}</b>
-      ${r.urls?.allowance_pdf ? ` · <a href="${esc(r.urls.allowance_pdf)}" target="_blank" rel="noopener">${uiText('Allowance request PDF', 'भत्ता आवेदन PDF')}</a>` : ''}</div></div>`;
-  } else if (r.card_held) {
-    due = `<div class="due"><div class="due-count">…</div><div class="due-text"><b>${uiText('Due date pending card number', 'कार्ड नंबर जुड़ने पर तारीख़ तय होगी')}</b> · ${uiText('counted from', 'गणना शुरू')} ${fmtDateEn(r.created_at.slice(0, 10))}</div></div>`;
+    due = `<div class="due is-red"><div class="due-count">!</div><div class="due-text"><b>${L('no_work')}</b> · no work at the due-date check-in.
+      ${r.urls?.allowance_pdf ? `<a href="${esc(r.urls.allowance_pdf)}" target="_blank" rel="noopener">Allowance request PDF</a>` : ''}</div></div>`;
+  } else if (r.card_held) {  // v1.6.0 item 7: dated today; the due date is fixed when the card number is added
+    due = `<div class="due"><div class="due-count">…</div><div class="due-text"><b>${L('card_due')}</b> · work due date fixed when the card number is added, counted from ${fmtDateEn(r.created_at.slice(0, 10))}</div></div>`;
   } else if (!incomplete && r.due_date) {
     const total = Math.max(1, Math.round((parseISO(r.due_date) - new Date(cp.y, cp.mo, cp.d)) / 86400000));
     const left = r.days_left;
     const pct = Math.max(0, Math.min(100, ((total - Math.max(0, left)) / total) * 100));
     due = `<div class="due"><div class="due-count" style="color:var(--${left < 0 ? 'red' : 'ink'})">${Math.abs(left)}</div>
-      <div class="due-text">${left < 0 ? uiText('Days overdue', 'दिन देर') : uiText('Days remaining', 'दिन शेष')}<br><b>${uiText('Work due by', 'काम की अंतिम तारीख़')} ${S.uiLang === 'hi' ? fmtDateLocal(r.due_date, l) : fmtDateEn(r.due_date)}</b>${r.due_provisional ? ` <small>(${uiText('provisional', 'अस्थायी')})</small>` : ''}
+      <div class="due-text">${left < 0 ? `${L('days_late')} · days overdue` : `${L('days_left')} · days left`}<br><b>${L('work_by', { d: fmtDateLocal(r.due_date, l) })}</b> · work due by ${fmtDateEn(r.due_date)}${r.due_provisional ? ' <small>(provisional: awaiting the official receipt date)</small>' : ''}
       <div class="due-bar"><i style="width:${pct}%"></i></div></div></div>`;
   }
   const pdf = r.urls?.application_pdf;
   const png = r.urls?.application_png;
   const doc = pdf ? `<a class="doc" href="${esc(pdf)}" target="_blank" rel="noopener">
       ${png ? `<img class="doc-thumb" src="${esc(png)}" alt="Application PDF preview">` : ''}
-      <span class="doc-file">${ic('doc')}<span><b>${esc(r.id)}-aavedan.pdf</b><small>${uiText('Application PDF', 'आवेदन PDF')} · ${cp.h}:${cp.mi}</small></span></span></a>` : '';
+      <span class="doc-file">${ic('doc')}<span><b>${esc(r.id)}-aavedan.pdf</b><small>${L('application')} · application · 1 page · ${cp.h}:${cp.mi}</small></span></span></a>` : '';
   const seal = sealHTML(r);
   return `<article class="receipt${live ? ' is-live' : ''}" data-rid="${esc(r.id)}">
-    <div class="receipt-head"><div><div class="receipt-kicker">${uiText('Receipt', 'रसीद')} ${r.sample ? `<span class="tag">${uiText('sample', 'नमूना')}</span>` : ''}</div>
-      <h3 class="receipt-title">${dueTitle}</h3></div>
-      <span class="pill pill-${color}">${pillLabel(color)}</span></div>
+    <div class="stamp-mark">${L(incomplete ? 'stamp_incomplete' : 'stamp_done')}<strong>${esc(r.id)}</strong>${stampDate}</div>
+    <div class="receipt-head"><div><div class="receipt-kicker">Receipt · <span class="dv" lang="${HTML_LANG[l]}">${esc(t(l, 'receipt'))}</span> ${r.sample ? '<span class="tag">sample</span>' : ''}</div>
+      <h3 class="receipt-title">${L(incomplete ? 'title_incomplete' : 'title_done')}</h3></div>
+      <span class="pill pill-${color}">${L(`st_${color}`)} · ${STATUS[color].en}</span></div>
     <div class="receipt-body">
       <div class="receipt-main">
-        <div class="receipt-id">${esc(r.id)} · ${stampDate}</div>
-        <p class="receipt-meta">${uiText('Recorded', 'दर्ज')} ${fmtDT(r.created_at)} IST · <span class="mono">${esc(r.phone || '')}</span></p>
+        <div class="receipt-id">${esc(r.id)}</div>
+        <p class="receipt-meta">${L('recorded')} · Recorded ${fmtDT(r.created_at)} IST · <span class="mono">${esc(r.phone || '')}</span></p>
         <dl class="receipt-rows">
-          <dt>${uiText('Names', 'नाम')}</dt><dd>${namesText(r.names, S.uiLang !== 'hi')}</dd>
-          <dt>${uiText('Village', 'गाँव')}</dt><dd>${esc(S.uiLang === 'en' && r.village_roman ? r.village_roman : (r.village || '—'))}</dd>
-          <dt>${uiText('Start date', 'शुरुआत')}</dt><dd>${r.start_date ? (S.uiLang === 'hi' ? fmtDateLocal(r.start_date, l) : fmtDateEn(r.start_date)) : '—'}</dd>
-          <dt>${uiText('Days requested', 'दिन')}</dt><dd>${r.days ?? '—'}</dd>
-          <dt>${uiText('Job card', 'जॉब कार्ड')}</dt><dd class="mono">${r.job_card ? esc(r.job_card) : r.card_held ? uiText('With panchayat — number pending', 'पंचायत के पास — नंबर बाकी') : esc(r.job_card_photo ? uiText('Photo pending review', 'फ़ोटो जाँच बाकी') : '—')}</dd>
+          <dt>${L('f_names')} · Names</dt><dd lang="${HTML_LANG[l]}">${namesText(r.names, false)}</dd>
+          <dt>${L('f_village')} · Village</dt><dd lang="${HTML_LANG[l]}">${esc(r.village || '—')}</dd>
+          <dt>${L('r_from')} · From</dt><dd>${r.start_date ? `${inLang(fmtDateLocal(r.start_date, l), l)} · ${fmtDateEn(r.start_date)}` : '—'}</dd>
+          <dt>${L('r_days')} · Days</dt><dd>${r.days ?? '—'}</dd>
+          <dt>${L('f_job_card')} · Job card</dt><dd class="mono">${r.job_card ? esc(r.job_card) : r.card_held ? `${L('card_held')} · with the panchayat, number to add` : esc(r.job_card_photo ? 'photo — to check' : '—')}</dd>
         </dl>
         ${due}
       </div>
       ${seal || doc ? `<div class="receipt-side">${seal}${doc}</div>` : ''}
       <div class="receipt-foot">
         ${live ? '' : timelineHTML(r, 2)}
-        ${incomplete && !r.card_held ? `<p class="union-line">${r.callback_requested ? `${ic('phone')} ${uiText('Union volunteer callback requested.', 'यूनियन कॉलबैक का अनुरोध दर्ज।')}` : uiText('No callback requested.', 'कॉलबैक का अनुरोध नहीं।')}</p>` : ''}
-        ${r.card_held ? `<p class="union-line">${ic('card')} ${uiText('Job card held by panchayat: add card number in Receipts.', 'जॉब कार्ड पंचायत के पास: बाद में नंबर जोड़ें।')}</p>` : ''}
+        ${incomplete && !r.card_held ? `<p class="union-line">${r.callback_requested ? `${ic('phone')} Union volunteer callback requested.` : 'No callback requested.'}</p>` : ''}
+        ${r.card_held ? `<p class="union-line">${ic('card')} Job card with the panchayat: a helper adds its number later (Requests tab).</p>` : ''}
         ${pdf ? `<div class="receipt-actions">
-          <button class="btn-primary btn-sm" type="button" data-act="share">${ic('share')} ${uiText('Share PDF', 'PDF साझा करें')}</button>
-          <a class="btn-ghost btn-sm" href="${esc(pdf)}" download>${ic('download')} ${uiText('Download', 'डाउनलोड')}</a>
-          <label class="btn-stamp btn-sm">${ic('camera')} ${uiText('Stamped copy', 'मोहर वाली कॉपी')}<input type="file" accept="image/*" capture="environment" hidden data-act="stamped"></label>
+          <button class="btn btn-ink btn-sm" type="button" data-act="share">${ic('share')} Share PDF</button>
+          <a class="btn btn-line btn-sm" href="${esc(pdf)}" download>${ic('download')} Download</a>
+          <label class="btn btn-stamp btn-sm">${ic('camera')} Stamped copy<input type="file" accept="image/*" capture="environment" hidden data-act="stamped"></label>
         </div>` : ''}
-        ${r.urls?.stamped_photo ? `<div class="stamped-ok"><img src="${esc(r.urls.stamped_photo)}" alt="">✓ ${uiText('Stamped copy saved', 'मोहर वाली कॉपी सेव हो गई')}</div>` : ''}
-        ${incomplete && !r.card_held ? '' : `<p class="union-line">${r.shared_with_union ? `${ic('send')} ${uiText('Shared with the workers’ union.', 'यूनियन के साथ साझा किया गया।')}` : (live ? uiText('Union copy: waiting for answer…', 'यूनियन कॉपी: जवाब की प्रतीक्षा…') : uiText('Union copy: not shared.', 'यूनियन कॉपी: साझा नहीं।'))}</p>`}
+        ${r.urls?.stamped_photo ? `<div class="stamped-ok"><img src="${esc(r.urls.stamped_photo)}" alt="">✓ ${L('stamped_saved')} · stamped copy saved</div>` : ''}
+        ${incomplete && !r.card_held ? '' : `<p class="union-line">${r.shared_with_union ? `${ic('send')} Copy shared with the workers’ union.` : (live ? 'Union copy: waiting for your answer…' : 'Union copy: not shared.')}</p>`}
         ${recsHTML(r.urls?.audio, r.audio_agent)}
       </div>
     </div>
@@ -1269,13 +1161,14 @@ function sealHTML(r) {
   const hint = (!S.config?.public_url && local)
     ? '<p class="seal-hint">Phones cannot open “localhost”. Add a public address in Settings so the QR code opens on any phone.</p>' : '';
   const bad = s.details_ok === false;
+  const L = (key) => inLang(t(r.lang, key), r.lang);  // v4-lang
   return `<div class="seal${bad ? ' is-bad' : ''}">
     <a class="seal-qr" href="${esc(s.path)}" target="_blank" rel="noopener" aria-label="Check ${esc(r.id)}"><img src="${esc(s.qr)}" alt="QR code to check ${esc(r.id)}" width="112" height="112"></a>
     <div class="seal-text">
-      <div class="seal-title">${bad ? `${ic('alert')} ${uiText('Modified after creation', 'बनने के बाद बदलाव पाया गया')}` : `${ic('lock')} ${uiText('Verified record', 'सत्यापित रसीद')}`}</div>
+      <div class="seal-title">${bad ? `${ic('alert')} ${L('seal_bad')} · Changed after it was made` : `${ic('lock')} ${L('seal_ok')} · Anyone can check this receipt`}</div>
       <div class="seal-code mono">${esc(s.code)}</div>
-      <div class="seal-sub">${uiText(`SHA-256 · Line ${s.line}`, `SHA-256 · पंक्ति ${s.line}`)}</div>
-      <a class="seal-link" href="${esc(s.path)}" target="_blank" rel="noopener">${uiText('Verify record', 'रसीद जाँचें')} ${ic('link')}</a>
+      <div class="seal-sub">${L('fingerprint')} · SHA-256 fingerprint · line ${esc(String(s.line))} of the record book</div>
+      <a class="seal-link" href="${esc(s.path)}" target="_blank" rel="noopener">${L('check_now')} · Check now ${ic('link')}</a>
       ${hint}
     </div></div>`;
 }
@@ -1322,19 +1215,19 @@ async function loadDash() {
   S.today = data.today;
   const counts = { green: 0, amber: 0, red: 0, grey: 0 };
   reqs.forEach((r) => { counts[r.color] = (counts[r.color] || 0) + 1; });
-  $('#totals').innerHTML = ['amber', 'red', 'green', 'grey'].map((c) => `<span class="kpi kpi-${c}"><b>${counts[c]}</b><span>${S.uiLang === 'hi' ? STATUS[c].hi : STATUS[c].en}</span></span>`).join('');
+  $('#totals').innerHTML = ['amber', 'red', 'green', 'grey'].map((c) => `<span class="kpi kpi-${c}"><b>${counts[c]}</b> ${STATUS[c].en}<small>${STATUS[c].hi}</small></span>`).join('');
   const b = data.book || {};
-  $('#book-line').innerHTML = !b.lines ? `${ic('book')} ${uiText('Record book is empty. Receipts added from calls appear here.', 'रिकॉर्ड बुक खाली है। कॉल से बनी रसीदें यहाँ जुड़ेंगी।')}`
-    : (b.ok ? `<span>${ic('book')} ${uiText('Record book', 'रिकॉर्ड बुक')}</span>
-        <span>${ic('check')} <b>${b.lines}</b> ${uiText(`linked record${b.lines === 1 ? '' : 's'}`, 'जुड़े रिकॉर्ड')}</span>
-        <span class="mono">${esc(b.head)}</span>
-        <a href="/api/book" download="kaam-ki-rasid-record-book.json">${ic('download')} ${uiText('Download ledger', 'लेजर डाउनलोड करें')}</a>`
-      : `<span class="flag-bad">${ic('alert')} ${uiText(`Record book integrity broken at line ${b.broken_at}.`, `रिकॉर्ड बुक में पंक्ति ${b.broken_at} पर बदलाव मिला।`)}</span>`);
-  $('#village-table').innerHTML = data.villages.length ? `<table class="vtable"><thead><tr><th>${uiText('Village', 'गाँव')}</th><th>${uiText('Total', 'कुल')}</th><th>${uiText('Waiting', 'प्रतीक्षा')}</th><th>${uiText('Overdue', 'विलंब')}</th><th>${uiText('Given', 'मिला')}</th></tr></thead><tbody>
-    ${data.villages.map((v) => `<tr><td>${esc(S.uiLang === 'en' && v.village_roman ? v.village_roman : v.village)}</td>
+  $('#book-line').innerHTML = !b.lines ? `${ic('book')} Record book: empty. Receipts from calls get a line here.`
+    : (b.ok ? `<span class="bl-head">${ic('book')} <span>Record book · <span class="dv">रिकॉर्ड बुक</span></span></span>
+        <span class="bl-ok">${ic('check')} <b>${b.lines}</b> line${b.lines === 1 ? '' : 's'}, all linked</span>
+        <span class="bl-fp">Last fingerprint <span class="mono">${esc(b.head)}</span></span>
+        <a href="/api/book" download="kaam-ki-rasid-record-book.json">${ic('download')} Download</a>`
+      : `<span class="flag-bad">${ic('alert')} Record book changed at line ${esc(String(b.broken_at))}: every receipt from there on will show red.</span>`);
+  $('#village-table').innerHTML = data.villages.length ? `<table class="vtable"><thead><tr><th>Village</th><th>Total</th><th>Waiting</th><th>Overdue</th><th>Given</th></tr></thead><tbody>
+    ${data.villages.map((v) => `<tr><td>${esc(v.village)}${v.village_roman && v.village_roman !== v.village ? `<small>${esc(v.village_roman)}</small>` : ''}</td>
       <td class="n">${v.total}</td><td class="n">${v.waiting || 0}</td><td class="n ${v.overdue ? 'red' : ''}">${v.overdue || 0}</td><td class="n green">${v.work_given || 0}</td></tr>`).join('')}
-    </tbody></table>` : `<div class="empty-state">${uiText('No requests recorded yet.', 'अभी कोई अनुरोध दर्ज नहीं है।')}</div>`;
-  $('#req-list').innerHTML = reqs.length ? reqs.map(reqCard).join('') : `<div class="empty-state">${uiText('No receipts yet — start a call to generate one.', 'अभी कोई रसीद नहीं है — कॉल शुरू करें।')}</div>`;
+    </tbody></table>` : '<div class="empty-state">No requests yet.</div>';
+  $('#req-list').innerHTML = reqs.length ? reqs.map(reqCard).join('') : '<div class="empty-state">No receipts yet — make a call.</div>';
   $('#req-list').querySelectorAll('[data-checkin]').forEach((b) => b.addEventListener('click', () => startCall({ kind: 'checkin', requestId: b.dataset.rid, which: b.dataset.checkin, jump: !!b.dataset.jump })));
   $('#req-list').querySelectorAll('[data-phonecall]').forEach((b) => b.addEventListener('click', async () => {
     b.disabled = true;
@@ -1407,16 +1300,16 @@ function reqCard(r) {
     r.seal && S.config?.demo_tools ? `<button class="btn btn-line" type="button" data-tamper="${esc(r.id)}">${r.seal.demo_changed ? `${ic('undo')} Undo the change` : `${ic('flask')} Simulate tampering`}</button>` : '',
   ].join('');
   return `<article class="req ${r.color}">
-    <div class="req-top"><span class="req-id">${esc(r.id)}</span><span class="pill pill-${r.color}">${S.uiLang === 'hi' ? STATUS[r.color].hi : STATUS[r.color].en}</span>
-      ${r.sample ? `<span class="tag">${uiText('Sample', 'नमूना')}</span>` : ''}${r.channel === 'phone' ? `<span class="tag">${uiText('Phone', 'फ़ोन')}</span>` : ''}
-      <button class="req-del" type="button" data-del="${esc(r.id)}" aria-label="Delete ${esc(r.id)}" title="Delete receipt">${ic('trash')}</button></div>
-    ${tampered ? `<p class="req-tampered">${ic('alert')} ${uiText('Changed after creation: verification shows an alert.', 'बनने के बाद बदला गया: जाँच लाल दिखती है।')}</p>` : ''}
-    <p class="req-names">${S.uiLang === 'en' ? esc(r.names.map((n) => n.roman).join(', ')) : namesText(r.names, false)}</p>
+    <div class="req-top"><span class="req-id">${esc(r.id)}</span><span class="pill pill-${r.color}">${inLang(t(r.lang, `st_${r.color}`), r.lang)} · ${STATUS[r.color].en}</span>
+      ${r.sample ? '<span class="tag">sample</span>' : ''}${r.channel === 'phone' ? '<span class="tag">☎ phone line</span>' : ''}${r.extractor === 'llm' ? '<span class="tag">LLM</span>' : ''}
+      <button class="req-del" type="button" data-del="${esc(r.id)}" aria-label="Delete ${esc(r.id)}" title="Delete this receipt">${ic('trash')}</button></div>
+    ${tampered ? `<p class="req-tampered">${ic('alert')} Changed after it was made: the check page shows red.</p>` : ''}
+    <p class="req-names"><span lang="${HTML_LANG[uiLang(r.lang)]}">${namesText(r.names, false)}</span> <small>${esc(r.names.map((n) => n.roman).join(', '))}</small></p>
     <dl class="req-meta">
-      <div><dt>${uiText('Village', 'गाँव')}</dt><dd>${esc(S.uiLang === 'en' && r.village_roman ? r.village_roman : (r.village || '—'))}</dd></div>
-      <div><dt>${uiText('Requested start & days', 'शुरुआत और दिन')}</dt><dd>${r.start_date ? (S.uiLang === 'hi' ? fmtDateLocal(r.start_date, r.lang) : fmtDateEn(r.start_date)) : '—'} · ${r.days ?? '—'} ${uiText('days', 'दिन')}</dd></div>
-      <div><dt>${uiText('Official receipt date', 'आधिकारिक रसीद तारीख़')}</dt><dd>${r.application_received_on ? esc(fmtDateEn(r.application_received_on)) : uiText('Awaiting date', 'प्रतीक्षित')}</dd></div>
-      <div><dt>${uiText(r.due_provisional ? 'Provisional deadline' : 'Statutory deadline', r.due_provisional ? 'अस्थायी अंतिम तिथि' : 'क़ानूनी अंतिम तिथि')}</dt><dd>${esc(dueTxt)}</dd></div>
+      <div><dt>Village</dt><dd>${esc(r.village || '—')}</dd></div>
+      <div><dt>Requested start · days</dt><dd>${r.start_date ? inLang(fmtDateLocal(r.start_date, r.lang), r.lang) : '—'} · ${r.days ?? '—'}</dd></div>
+      <div><dt>Official application receipt</dt><dd>${r.application_received_on ? esc(fmtDateEn(r.application_received_on)) : 'Awaiting date'}</dd></div>
+      <div><dt>${r.due_provisional ? 'Provisional allocation deadline' : 'Statutory allocation deadline'}</dt><dd>${esc(dueTxt)}</dd></div>
     </dl>
     ${r.demo_tampered ? `<p class="req-tampered">${ic('alert')} Tamper demo on: the database now says recorded ${esc(fmtDT(r.created_at))}, deadline ${esc(fmtDateEn(r.due_date_from_call))}. The sealed original says recorded ${esc(fmtDT(r.created_at_sealed))}, deadline ${esc(fmtDateEn(r.due_date_sealed))}. Press “Undo the change” before entering dates or drafting letters.</p>`
     : r.due_date_sealed && r.due_date && r.due_date_sealed !== r.due_date ? `<p class="muted">Deadline printed on the original sealed receipt: ${esc(fmtDateEn(r.due_date_sealed))} (counted from the call date; the stamp date replaces it).</p>` : ''}
@@ -1670,22 +1563,16 @@ function bindHandset() {
   mirror('#mic-caption', '#hs-status');
   mirror('#keypad-buf', '#hs-keys');
   mirror('#keypad-hint', '#hs-soft', true);  // escaped when it was built (renderKeypad)
-  const hsGreen = $('#hs-green');
-  if (hsGreen) {
-    hsGreen.addEventListener('click', () => {
-      if (!$('#precall').hidden) $('#dial-btn').click();
-      else if (!$('#aftercall').hidden) $('#again-btn').click();
-    });
-  }
-  const hsClock = $('#hs-clock');
-  if (hsClock) {
-    const tick = () => {
-      const d = new Date();
-      hsClock.textContent = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-    };
-    tick();
-    setInterval(tick, 15000);
-  }
+  $('#hs-green').addEventListener('click', () => {
+    if (!$('#precall').hidden) $('#dial-btn').click();
+    else if (!$('#aftercall').hidden) $('#again-btn').click();
+  });
+  const tick = () => {
+    const d = new Date();
+    $('#hs-clock').textContent = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  };
+  tick();
+  setInterval(tick, 15000);
 }
 
 bindHandset();

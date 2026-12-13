@@ -58,6 +58,22 @@ REDIS_URL = _env("REDIS_URL")         # redis://host:6379/0 -> sign-in state (PI
 # needs REDIS_URL and a running `rq worker kkr`). Kept separate from REDIS_URL so Redis alone never strands a job.
 BACKGROUND_JOBS = _env("BACKGROUND_JOBS", "thread").lower()
 
+# v1.11.0: where calls in progress live. "memory" (default): this process. "redis" (needs REDIS_URL): Redis, shared by
+# every instance and kept across restarts. Calls are never pushed out to make room: a full table refuses NEW calls.
+CALL_STATE = _env("CALL_STATE", "memory").lower()
+# v1.12.0: when a receipt's application PDF and preview image are drawn (about 0.4 s of CPU each).
+# "inline" (default): during the call's receipt turn, as before. "lazy": on first download, then kept. "background":
+# queued right after the receipt is sealed (BACKGROUND_JOBS decides thread or RQ), drawn on download if not done yet.
+# The receipt itself (record + record-book line) is always saved first, inside the call.
+PDF_MODE = (_env("PDF_MODE", "inline") or "inline").lower()
+# v1.12.0: circuit breakers for the LLM and Sarvam: after this many failures in a row, skip the service for the cool-down
+# (the call uses its fallback at once instead of waiting out a timeout on every turn). 0 turns the breakers off.
+CIRCUIT_FAILURES = int(_env("CIRCUIT_FAILURES", "3") or 3)
+CIRCUIT_COOLDOWN_SECONDS = float(_env("CIRCUIT_COOLDOWN_SECONDS", "30") or 30)
+MAX_LIVE_CALLS = int(_env("MAX_LIVE_CALLS", "5000") or 5000)              # per instance
+CALL_TTL_SECONDS = int(_env("CALL_TTL_SECONDS", "7200") or 7200)         # a silent call is dropped after this
+ENDED_CALL_TTL_SECONDS = int(_env("ENDED_CALL_TTL_SECONDS", "1800") or 1800)  # an ended call stays this long
+
 # v1.10.0: which carrier places outgoing calls: "twilio" (default, the full voice line) or "exotel" (Indian numbers;
 # rings the worker into an Exotel call flow). See app/telephony.py and docs/SCALING.md.
 TELEPHONY_PROVIDER = _env("TELEPHONY_PROVIDER", "twilio").lower()

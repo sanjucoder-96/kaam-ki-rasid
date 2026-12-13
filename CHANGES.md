@@ -1,5 +1,72 @@
 # Changes for the final round
 
+## Version 1.12.0 (13 Dec 2026): sustained load, breakers, duplicate webhooks, outages answer "try again"
+
+On top of 1.11.0. 1,066 tests on Python 3.12: 1,065 pass with SQLite and 1,065 with PostgreSQL 16 (one
+database-specific test skips in each run), and 1,064 with every live call in Redis 7 (two skip). Measured with two new
+tools, `backend/tools/soak_test.py` (progressive and sustained load, JSON report) and `backend/tools/chaos_test.py`
+(failure injection, JSON report); results in
+[docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md#sustained-load-v1120).
+
+- **1,000 simulated sessions for 10 minutes** (PostgreSQL 16, Redis 7, three workers, one 4-core machine shared
+  with the load generator): 21,230 of 21,230 calls completed, 0 failed, 1,851 calls a minute; the audit found every
+  receipt present once and exact, and the record book verifying over 21,665 lines. Latency seen by the callers was
+  p95 4.9 s, so the 1 s target was not met on this machine (a caller measured from a quiet process at the same time
+  saw p95 0.6 s); a run with the load generator on a second machine is pending.
+- **Bug found by the 1,000-session soak and fixed**: 1.11.0 kept finished calls in the live table for their full
+  30 minutes, so under sustained load the table (5,000 per instance) filled with finished calls and new calls got
+  "busy" (the first 1,000-session run completed 15% of its calls). Now finished calls make room first, and with
+  `CALL_STATE=redis` the instance's table is only a cache of what Redis holds, so it never refuses while its calls are
+  saved there. A call in progress is still never pushed out.
+- **Receipts first, PDFs after** (`PDF_MODE`): `inline` (default, as before), `lazy` (the application PDF is made
+  on its first download) or `background` (a background job makes it at once). The sealed receipt no longer waits
+  ~0.4 s of PDF and thumbnail rendering per call; a lost job costs nothing, the download makes the PDF.
+- **Circuit breakers** (`app/resilience.py`) for the LLM, Sarvam speech-to-text and Sarvam text-to-speech: after
+  `CIRCUIT_FAILURES` (3) failures in a row the dependency is skipped for `CIRCUIT_COOLDOWN_SECONDS` (30), so a dead
+  provider costs three timeouts, not one per call; one trial request then closes it again. HTTP 429 counts as failure.
+- **PostgreSQL reconnect**: a dropped connection (server restart, network) is reopened before the next statement
+  outside a transaction; inside one, the transaction fails as a whole and nothing is half-saved.
+- **Outages answer "try again"**: PostgreSQL unreachable or SQLite locked answers 503 with `Retry-After` (other
+  database errors stay 500); a call that lives on another instance while Redis is away answers 503, not 404; calls
+  saved while Redis was away are written back by a background flusher as soon as it returns.
+- **Duplicate telephony webhooks**: every `<Gather>` address carries the step it belongs to (`&s=N`, covered by
+  Twilio's signature). A webhook that arrives twice (Twilio retrying, a proxy resending) gets the first answer's
+  TwiML again and never advances the call; a first webhook twice makes one call; a status or recording webhook twice
+  hangs up once and keeps one copy. Counted in `kkr_duplicates_suppressed_total{kind="phone_webhook"}`.
+- **Startup race fixed** (found by the multi-worker probe): several workers starting together on one PostgreSQL could
+  race on `CREATE SCHEMA`; schema creation now holds an advisory lock.
+- **Shared across instances**: the agent lines `/api/tts` may voice (Redis, with `CALL_STATE=redis`), and the trial
+  console's per-call tickets (key derived from `DATA_DIR/session.key`, was per process).
+- **Backup, restore and verify** (`backend/tools/backup.py`): a logical backup (one JSON line per row, every file,
+  a manifest with SHA-256 sums and the record book's head) read in one consistent snapshot while the app runs; restore
+  only into a new folder, refusing a changed archive, then verify (the record book from line 1, every receipt's
+  details and every fingerprinted file against its line). Restoring a SQLite backup with `DATABASE_URL` set is the
+  migration path to PostgreSQL, tested both ways.
+- `kkr_live_calls` counts unfinished calls only (it counted finished ones still held for retries).
+- New metrics: `kkr_pdf_render_seconds`, `kkr_circuit_open{dependency}`, `kkr_circuit_skips_total`,
+  `kkr_db_reconnects_total`.
+- Tests: `test_pdf_mode_v1120.py` (5), `test_resilience_v1120.py` (10), `test_phone_dedupe_v1120.py` (10),
+  `test_backup_v1120.py` (6), and 10 more in `test_callstate_v1110.py`; five pinned `<Gather>` addresses in
+  `test_phone.py` now include `&s=`.
+
+## Version 1.11.0 (13 Dec 2026): calls in Redis, never evicted; idempotent turns and receipts
+
+On top of 1.10.0. 1,025 tests pass on Python 3.12: with SQLite, with PostgreSQL 16, and with every live call stored in
+Redis 7 (`CALL_STATE=redis`).
+
+- **Live call state** (`app/callstate.py`, `CALL_STATE=redis`): calls in progress live in Redis as versioned JSON,
+  shared by every instance and reloaded after a restart; a per-call distributed lock (token-owned, self-expiring)
+  serialises one call's turns across instances. A Redis outage keeps calls going from the instance's copy and writes
+  them back later.
+- **No silent eviction**: the 200-call LRU is gone. Ended calls leave after 30 minutes, silent ones after 2 hours; a
+  full table (`MAX_LIVE_CALLS`) answers new calls 503 "busy" with `Retry-After` (a spoken "busy" on the phone line).
+- **Idempotency**: `Idempotency-Key` on turns and call starts; one receipt per call, enforced by a `receipt_calls`
+  primary key, so retries, replays and racing instances never add a receipt or a record-book line.
+- **Call screen**: every turn carries an Idempotency-Key and is retried twice after a network drop or a 503.
+- New metrics: `kkr_calls_refused_total`, `kkr_calls_expired_total`, `kkr_call_state_loads_total`,
+  `kkr_call_state_saves_total`, `kkr_duplicates_suppressed_total`.
+- Tests: `test_callstate_v1110.py` (15), `test_idempotency_v1110.py` (7).
+
 ## Version 1.10.0 (13 Dec 2026): PostgreSQL, Redis, background workers, metrics, Twilio + Exotel
 
 On top of 1.9.0. 1,003 tests pass on Python 3.12 with SQLite, and the same suite passes on PostgreSQL 16.

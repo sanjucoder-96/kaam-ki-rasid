@@ -37,7 +37,18 @@ kept only if the caller actually said a duration (`durations_in`), never the day
 
 ## The server
 
-* **One lock per call** (`main._call_locks`), so a slow LLM answer for one caller never holds up another.
+* **One lock per call** (`callstate` `lock()`: in-process, plus a token-owned Redis lock with `CALL_STATE=redis`),
+  so a slow LLM answer for one caller never holds up another, and two instances never answer one call at once.
+* **Circuit breakers** (v1.12.0, `app/resilience.py`): after 3 failures in a row the LLM, Sarvam speech-to-text or
+  Sarvam text-to-speech is skipped for 30 s and its fallback runs at once (rules; the browser's or Twilio's voice),
+  then one trial request decides. A provider that hangs costs three timeouts in total, not one per call.
+* **Database out of reach** (v1.12.0): PostgreSQL restarting or SQLite locked answers 503 + `Retry-After`; the
+  connection is reopened before the next statement. A receipt is one transaction: never half-saved.
+* **Redis out of reach**: calls this instance holds carry on and are written back when Redis returns; a call held
+  elsewhere answers 503 (retry), never 404.
+* **The same request twice** (a lost answer retried, Twilio retrying a webhook): web turns and call starts by
+  `Idempotency-Key`, phone webhooks by the step in their signed address; the first answer is returned again and
+  nothing runs twice. At most one receipt per call, enforced by the database.
 * **Tamper evidence**: a changed receipt, file or check-in no longer matches its line in the record book
   (`seal.py`); the public `/v/<receipt>` page shows it, and changes to a tampered record are refused with HTTP 409
   (`main.py`).

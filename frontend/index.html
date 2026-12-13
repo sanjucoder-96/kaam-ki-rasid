@@ -1,18 +1,15 @@
 <!doctype html>
-<html lang="en" data-ui-lang="en">
+<html lang="hi">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#050506">
-  <title>Kaam Ki Rasid</title>
+  <meta name="theme-color" content="#1C2340">
+  <title>काम की रसीद · Kaam Ki Rasid</title>
   <link rel="icon" href="img/stamp.svg" type="image/svg+xml">
-  <link rel="preload" href="img/bg-duo-studio.jpg" as="image" type="image/jpeg" fetchpriority="high">
-  <link rel="stylesheet" href="css/app.css?v=6.0.0">
+  <link rel="stylesheet" href="css/app.css?v=1.7.0.1">
 </head>
-<body id="top">
-  <div class="grain" aria-hidden="true"></div>
-
-  <!-- Vector icon sprite -->
+<body>
+  <!-- Icons: one sprite, used as <svg class="ic"><use href="#i-name"/></svg> -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
     <defs>
       <symbol id="i-phone" viewBox="0 0 24 24"><path d="M5.2 3.5h3.1l1.7 4.4-2.2 1.4a11.5 11.5 0 0 0 6.9 6.9l1.4-2.2 4.4 1.7v3.1a1.8 1.8 0 0 1-2 1.8A16.6 16.6 0 0 1 3.4 5.5a1.8 1.8 0 0 1 1.8-2Z"/></symbol>
@@ -40,570 +37,369 @@
       <symbol id="i-in" viewBox="0 0 24 24"><path d="M17.5 6.5 6.5 17.5M6.5 9v8.5H15"/></symbol>
       <symbol id="i-out" viewBox="0 0 24 24"><path d="M6.5 17.5l11-11M9 6.5h8.5V15"/></symbol>
       <symbol id="i-receipt" viewBox="0 0 24 24"><path d="M5.5 3h13v18l-2.2-1.4-2.2 1.4-2.1-1.4-2.1 1.4-2.2-1.4-2.2 1.4Z"/><path d="M8.8 8h6.4M8.8 11.6h6.4M8.8 15.2h3.6"/></symbol>
+      <symbol id="i-sms" viewBox="0 0 24 24"><path d="M4 5.6A1.6 1.6 0 0 1 5.6 4h12.8A1.6 1.6 0 0 1 20 5.6v8.8a1.6 1.6 0 0 1-1.6 1.6H9.2L4 20Z"/><path d="M8 9h8M8 12h5"/></symbol>
       <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" d="M8 5.4v13.2l10.4-6.6Z"/></symbol>
       <symbol id="i-link" viewBox="0 0 24 24"><path d="M8 16 16.5 7.5M10 7.5h6.5V14"/></symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6"/><path d="M12 7.4V12l3.2 2"/></symbol>
+      <symbol id="i-more" viewBox="0 0 24 24"><path d="M5.5 12h.01M12 12h.01M18.5 12h.01" stroke-width="3.4"/></symbol>
     </defs>
   </svg>
 
-  <!-- DuoCase-inspired Two-Step Expanding Pill Navigation -->
-  <nav class="twostep-nav" data-twostep-nav data-nav-status="not-active" aria-label="Primary navigation">
-    <div class="twostep-nav__overlay" data-nav-toggle="close"></div>
-    <div class="twostep-nav__wrap">
-      <div class="twostep-nav__width">
-        <div class="twostep-nav__bar">
-          <div class="twostep-nav__back" aria-hidden="true"><div class="twostep-nav__back-bg"></div></div>
-
-          <div class="twostep-nav__top">
-            <a class="wordmark twostep-nav__logo" href="#top" data-goto="call" data-nav-toggle="close">
-              <svg class="wordmark__icon" viewBox="0 0 34 24" fill="none" aria-hidden="true">
-                <path d="M16.9 5.6 8.4 2.9A3.2 3.2 0 0 0 4.2 6v11.6a3.2 3.2 0 0 0 4.2 3.1l8.5-2.7V5.6Z" />
-                <path d="m17.1 5.6 8.5-2.7A3.2 3.2 0 0 1 29.8 6v11.6a3.2 3.2 0 0 1-4.2 3.1L17.1 18V5.6Z" />
-                <path d="M17 5.7v12.2" />
-              </svg>
-              <span data-en="Kaam Ki Rasid" data-hi="काम की रसीद">Kaam Ki Rasid</span>
-            </a>
-
-            <div class="tabs" aria-label="Views">
-              <button class="tab is-active" id="tab-call" data-view="call" type="button"><span data-en="Call" data-hi="कॉल">Call</span></button>
-              <button class="tab" id="tab-dash" data-view="dash" type="button"><span data-en="Receipts" data-hi="रसीदें">Receipts</span></button>
-              <button class="tab" id="tab-settings" data-view="settings" type="button"><span data-en="Settings" data-hi="सेटिंग">Settings</span></button>
-            </div>
-
-            <div class="twostep-nav__actions">
-              <div class="lang-switch" id="ui-lang-toggle" role="group" aria-label="Interface language">
-                <button type="button" data-ui="en" aria-pressed="true">EN</button>
-                <button type="button" data-ui="hi" aria-pressed="false" lang="hi">हिन्दी</button>
-              </div>
-              <button class="twostep-nav__toggle" type="button" data-nav-toggle="toggle" aria-label="Toggle menu" aria-expanded="false" aria-controls="nav-panel">
-                <span class="twostep-nav__toggle-bar"></span>
-                <span class="twostep-nav__toggle-bar"></span>
-              </button>
-            </div>
-            <div class="twostep-nav__top-line" aria-hidden="true"></div>
-          </div>
-
-          <div class="twostep-nav__bottom" id="nav-panel" aria-hidden="true">
-            <div class="twostep-nav__bottom-overflow">
-              <div class="twostep-nav__bottom-inner">
-                <div class="twostep-nav__bottom-row">
-                  <div class="twostep-nav__bottom-col">
-                    <div class="twostep-nav__info">
-                      <ul class="twostep-nav__links">
-                        <li><a href="#top" data-goto="call" data-nav-toggle="close"><span data-en="Voice Studio" data-hi="वॉइस स्टूडियो">Voice Studio</span><small>01</small></a></li>
-                        <li><a href="#launch-section" data-goto="call" data-nav-toggle="close"><span data-en="Start Request" data-hi="माँग शुरू करें">Start Request</span><small>02</small></a></li>
-                        <li><a href="#view-dash" data-goto="dash" data-nav-toggle="close"><span data-en="Receipts Ledger" data-hi="रसीद रिकॉर्ड">Receipts Ledger</span><small>03</small></a></li>
-                        <li><a href="#view-settings" data-goto="settings" data-nav-toggle="close"><span data-en="System Settings" data-hi="सिस्टम सेटिंग">System Settings</span><small>04</small></a></li>
-                      </ul>
-                      <div class="modes" id="modes" aria-live="polite"></div>
-                    </div>
-                  </div>
-                  <div class="twostep-nav__bottom-col twostep-nav__bottom-col--visual">
-                    <div class="twostep-nav__visual">
-                      <img src="img/bg-duo-studio.jpg" alt="Kaam Ki Rasid studio preview">
-                      <a class="button button--small twostep-nav__order" href="#launch-section" data-goto="call" data-nav-toggle="close">
-                        <strong data-en="New Call" data-hi="नई कॉल">New Call</strong><span data-en="Voice" data-hi="आवाज़">Voice</span>
-                      </a>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
+  <div class="watermark" aria-hidden="true">रसीद</div>
+  <div class="app" id="app">
+    <header class="masthead">
+      <div class="brand">
+        <img src="img/stamp.svg" alt="" class="brand-stamp" width="40" height="40">
+        <div>
+          <h1 class="brand-name">काम की रसीद</h1>
+          <p class="brand-sub">Kaam Ki Rasid</p>
         </div>
       </div>
-    </div>
-  </nav>
+      <nav class="tabs" aria-label="Sections">
+        <button class="tab is-active" id="tab-call" data-view="call" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.6a1 1 0 0 1-.25 1z"/></svg>
+          <span>कॉल</span><small>Call</small></button>
+        <button class="tab" id="tab-dash" data-view="dash" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 2h12a2 2 0 0 1 2 2v17.3a.7.7 0 0 1-1.1.6L16.5 20l-2.3 1.9a.7.7 0 0 1-.9 0L12 20.8l-1.3 1.1a.7.7 0 0 1-.9 0L7.5 20l-2.4 1.9a.7.7 0 0 1-1.1-.6V4a2 2 0 0 1 2-2Zm2 5h8V5.5H8Zm0 4h8V9.5H8Zm0 4h5v-1.5H8Z"/></svg>
+          <span>रसीदें</span><small>Receipts</small></button>
+        <button class="tab" id="tab-settings" data-view="settings" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.7 7.7 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.5 7.5 0 0 0-1.7-1L15 3h-4l-.4 2.6a7.5 7.5 0 0 0-1.7 1l-2.4-1-2 3.4L6.6 11a7.7 7.7 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.5 7.5 0 0 0 1.7 1L11 21h4l.4-2.6a7.5 7.5 0 0 0 1.7-1l2.4 1 2-3.4ZM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Z"/></svg>
+          <span>सेटिंग</span><small>Settings</small></button>
+      </nav>
+      <div class="modes" id="modes" aria-live="polite"></div>
+    </header>
 
-  <main class="app" id="app">
-    <!-- ============================== CALL ============================== -->
-    <section class="view view-call is-active" id="view-call" aria-labelledby="tab-call">
-
-      <!-- PRE-CALL: DuoCase monumental hero + atmospheric visual + Bento launch -->
-      <div class="precall" id="precall">
-        <header class="hero">
-          <div class="hero__copy">
-            <p class="eyebrow" data-en="Kaam Ki Rasid. Voice Edition." data-hi="काम की रसीद। आवाज़ संस्करण।">Kaam Ki Rasid. Voice Edition.</p>
-            <h1>
-              <span class="heading-line" data-en="Speak once." data-hi="एक बार बोलें।">Speak once.</span>
-              <span class="heading-line heading-line--muted" data-en="Keep proof." data-hi="पक्की रसीद पाएँ।">Keep proof.</span>
-            </h1>
-            <p class="hero__lede" data-en="Request job-guarantee work by natural speech. Every detail is read back clearly and sealed with a dated QR receipt." data-hi="अपनी भाषा में बोलकर रोज़गार माँगें। हर जानकारी पढ़कर सुनाई जाती है और तारीख़ वाली QR रसीद सेव होती है।">
-              Request job-guarantee work by natural speech. Every detail is read back clearly and sealed with a dated QR receipt.
-            </p>
-            <div class="hero__actions">
-              <a class="button" href="#launch-section" data-en="Start a call" data-hi="कॉल शुरू करें">Start a call</a>
-              <a class="text-link" href="#details"><span data-en="Explore how it works" data-hi="जानिए यह कैसे काम करता है">Explore how it works</span> <i>&#8595;</i></a>
-            </div>
-          </div>
-
-          <div class="hero__visual">
-            <div class="hero__halo" aria-hidden="true"></div>
-            <img src="img/bg-duo-studio.jpg" alt="Studio ambient backdrop" fetchpriority="high" decoding="async">
-            <p class="hero__caption" data-en="Built for natural speech. Verified by cryptographic ledger." data-hi="सहज आवाज़ के लिए निर्मित। डिजिटल लेजर द्वारा सत्यापित।">Built for natural speech. Verified by cryptographic ledger.</p>
-          </div>
-        </header>
-
-        <!-- Bento Feature + Interactive Call Launch Grid -->
-        <section class="features section-shell" id="launch-section">
-          <header class="features__header" id="details">
-            <p class="eyebrow" data-en="Built for rural connectivity. Ready in any browser." data-hi="सरल और विश्वसनीय। किसी भी ब्राउज़र में तैयार।">Built for rural connectivity. Ready in any browser.</p>
-            <h2 class="split-heading">
-              <span data-en="Voice first." data-hi="आवाज़ सबसे पहले।">Voice first.</span><br>
-              <span data-en="Zero forms." data-hi="बिना फ़ॉर्म भरे।">Zero forms.</span>
-            </h2>
-          </header>
-
-          <div class="feature-grid">
-            <!-- Card 1 (Wide): Interactive Voice Call Launcher -->
-            <article class="card card--wide launch-bento">
-              <div class="launch-bento__left">
-                <p class="card__label" data-en="Launch Call Studio" data-hi="कॉल स्टूडियो शुरू करें">Launch Call Studio</p>
-                <h3 data-en="Pick a language and begin." data-hi="भाषा चुनें और शुरू करें।">Pick a language and begin.</h3>
-
-                <div class="launch-controls">
-                  <div class="field-group">
-                    <span class="field-label" data-en="Call language" data-hi="कॉल की भाषा">Call language</span>
-                    <div class="seg" id="lang-seg" role="radiogroup" aria-label="Call language">
-                      <button type="button" role="radio" data-lang="hi" aria-checked="true" tabindex="0">Hindi</button>
-                      <button type="button" role="radio" data-lang="od" aria-checked="false" tabindex="-1">Odia</button>
-                      <button type="button" role="radio" data-lang="te" aria-checked="false" tabindex="-1">Telugu</button>
-                      <button type="button" role="radio" data-lang="kn" aria-checked="false" tabindex="-1">Kannada</button>
-                    </div>
-                  </div>
-
-                  <div class="field-group field-caller">
-                    <label class="field-label" for="caller-id" data-en="Sample caller ID" data-hi="कॉलर नंबर">Sample caller ID</label>
-                    <input id="caller-id" class="input mono" inputmode="tel" autocomplete="off">
-                  </div>
-
-                  <div class="launch-cta-row">
-                    <button class="button dial" id="dial-btn" type="button">
-                      <span class="dial-label" data-en="Start Call" data-hi="कॉल शुरू करें">Start Call</span>
-                    </button>
-                    <p class="precall-hint" id="precall-hint" data-en="Allow microphone access when prompted, or type replies mid-call." data-hi="पूछे जाने पर माइक्रोफ़ोन की अनुमति दें, या कॉल के बीच लिखकर जवाब दें।">
-                      Allow microphone access when prompted, or type replies mid-call.
-                    </p>
-                  </div>
+    <main>
+      <!-- ============================== CALL ==============================
+           One set of elements, two layouts. On a phone everything stacks in one column (the wrappers
+           below use display: contents). On a laptop or projector (the "stage", 1024 px and wider) the
+           left rail shows a keypad phone with the mic, keys and helper controls, and the desk shows
+           what was said and what was recorded, side by side. -->
+      <section class="view view-call is-active" id="view-call" aria-labelledby="tab-call">
+        <div class="stage" id="stage">
+          <div class="stage-side">
+            <div class="handset" role="group" aria-label="Simulated phone">
+              <div class="hs-ear" aria-hidden="true"></div>
+              <div class="hs-screen" aria-hidden="true">
+                <div class="hs-bar"><span class="hs-net"><i></i><i></i><i></i><i></i></span><span>4G</span>
+                  <span class="hs-clock mono" id="hs-clock"></span><span class="hs-batt"><i></i></span></div>
+                <div class="hs-page hs-pre">
+                  <div class="hs-date" id="hs-date"></div>
+                  <img src="img/stamp.svg" alt="" class="hs-logo" width="54" height="54">
+                  <div class="hs-name">काम की रसीद</div>
+                  <div class="hs-sub">Kaam Ki Rasid · helpline</div>
+                </div>
+                <div class="hs-page hs-in">
+                  <span class="hs-avatar"><img src="img/stamp.svg" alt="" width="40" height="40"></span>
+                  <div class="hs-name">काम की रसीद</div>
+                  <div class="hs-timer mono" id="hs-timer">00:00</div>
+                  <div class="hs-viz"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                  <div class="hs-status" id="hs-status"></div>
+                  <div class="hs-keys mono" id="hs-keys"></div>
+                </div>
+                <div class="hs-page hs-after">
+                  <span class="hs-avatar"><img src="img/stamp.svg" alt="" width="40" height="40"></span>
+                  <div class="hs-name">कॉल ख़त्म</div>
+                  <div class="hs-sub">Call ended</div>
+                  <div class="hs-timer mono" id="hs-timer-end"></div>
+                </div>
+                <div class="hs-soft">
+                  <span class="hs-soft-pre">☎ कॉल करें · Call</span>
+                  <span class="hs-soft-in" id="hs-soft"></span>
+                  <span class="hs-soft-after">☎ नई कॉल · New call</span>
                 </div>
               </div>
 
-              <!-- DuoCase tilted hardware frame aesthetic showing clean pipeline preview -->
-              <div class="split-ui" aria-hidden="true">
-                <div class="split-pane">
-                  <span class="pane-tag" data-en="VOICE INPUT" data-hi="आवाज़">VOICE INPUT</span>
-                  <div class="pane-orb"><i></i></div>
-                  <p data-en="Natural speech capture & DTMF keypad fallback" data-hi="सहज आवाज़ और कीपैड सहायता">Natural speech capture &amp; DTMF keypad fallback</p>
-                </div>
-                <div class="split-pane split-pane--alt">
-                  <span class="pane-tag" data-en="RECORD BOOK" data-hi="रसीद">RECORD BOOK</span>
-                  <div class="pane-lines"><i></i><i></i><i></i></div>
-                  <p data-en="Dated PDF application & QR verification seal" data-hi="तारीख़ वाली PDF और QR मुहर">Dated PDF application &amp; QR verification seal</p>
-                </div>
+              <div class="mic-dock">
+                <button class="hs-green" id="hs-green" type="button" aria-label="Green call key: call, or a new call after one ends">
+                  <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.6a1 1 0 0 1-.25 1z"/></svg>
+                </button>
+                <button class="mic" id="mic-btn" type="button" aria-label="Tap to talk" data-state="idle">
+                  <span class="mic-rings" aria-hidden="true"><i></i><i></i><i></i></span>
+                  <span class="mic-level" id="mic-level" aria-hidden="true"></span>
+                  <svg viewBox="0 0 24 24" width="38" height="38" aria-hidden="true"><path fill="currentColor" d="M12 15a3.5 3.5 0 0 0 3.5-3.5v-6a3.5 3.5 0 1 0-7 0v6A3.5 3.5 0 0 0 12 15Zm6.25-3.5a.75.75 0 0 0-1.5 0 4.75 4.75 0 0 1-9.5 0 .75.75 0 0 0-1.5 0 6.26 6.26 0 0 0 5.5 6.2V20H8.5a.75.75 0 0 0 0 1.5h7a.75.75 0 0 0 0-1.5h-2.75v-2.3a6.26 6.26 0 0 0 5.5-6.2Z"/></svg>
+                </button>
+                <p class="mic-caption" id="mic-caption">टैप करके बोलें · Tap to talk</p>
+                <button class="hangup" id="hangup-btn" type="button" aria-label="End call">
+                  <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 9c-1.6 0-3.15.25-4.6.72v3.1a1 1 0 0 1-.56.9 11.5 11.5 0 0 0-2.66 1.85 1 1 0 0 1-1.4-.02L.29 13.06a1 1 0 0 1 0-1.41A16.9 16.9 0 0 1 12 7c4.5 0 8.6 1.75 11.7 4.65a1 1 0 0 1 0 1.41l-2.48 2.49a1 1 0 0 1-1.4.02 11.4 11.4 0 0 0-2.67-1.85 1 1 0 0 1-.56-.9v-3.1C15.15 9.25 13.6 9 12 9Z"/></svg>
+                </button>
               </div>
-            </article>
 
-            <!-- Card 2: 4x Languages -->
-            <article class="card">
-              <div>
-                <p class="card__label" data-en="Supported speech" data-hi="आवाज़ भाषाएँ">Supported speech</p>
-                <h3 data-en="Speak in your tongue." data-hi="अपनी बोली में बोलें।">Speak in your tongue.</h3>
-              </div>
-              <div class="metric" aria-hidden="true">
-                <span class="metric__num">4</span><span class="metric__times">&times;</span>
-              </div>
-              <p class="card__foot" data-en="Hindi, Odia, Telugu, and Kannada with natural read-back." data-hi="हिन्दी, उड़िया, तेलुगु और कन्नड़ में सटीक पढ़कर सुनाने की सुविधा।">Hindi, Odia, Telugu, and Kannada with natural read-back.</p>
-            </article>
-
-            <!-- Card 3: 15-Day Statutory Guarantee -->
-            <article class="card">
-              <div>
-                <p class="card__label" data-en="Statutory Guarantee" data-hi="क़ानूनी समय-सीमा">Statutory Guarantee</p>
-                <h3 data-en="Fifteen days tracked." data-hi="पंद्रह दिन की निगरानी।">Fifteen days tracked.</h3>
-              </div>
-              <div class="battery-icon is-charged" aria-hidden="true"><span></span></div>
-              <p class="card__foot" data-en="Automatic work-due deadlines, check-ins, and allowance triggers." data-hi="अंतिम तारीख़, जाँच कॉल और भत्ता सूचना अपने आप तैयार होती है।">Automatic work-due deadlines, check-ins, and allowance triggers.</p>
-            </article>
-          </div>
-        </section>
-
-        <!-- Hinge-style Statutory Section -->
-        <section class="hinge section-shell">
-          <div class="hinge__image">
-            <img src="img/bg-duo-studio.jpg" alt="Architectural detail of cryptographic record ledger">
-          </div>
-          <div class="hinge__copy">
-            <p class="eyebrow" data-en="Built for trust" data-hi="भरोसे के लिए निर्मित">Built for trust</p>
-            <h2>
-              <span data-en="Tamper-evident." data-hi="छेड़छाड़-रोधी।">Tamper-evident.</span><br>
-              <span data-en="Anyone can verify." data-hi="हर कोई जाँच सके।">Anyone can verify.</span>
-            </h2>
-            <p data-en="Every completed call appends an immutable SHA-256 fingerprint into the record book and generates a scannable verification QR code." data-hi="हर कॉल के बाद रिकॉर्ड बुक में एक पक्का SHA-256 फ़िंगरप्रिंट और स्कैन करने योग्य QR कोड जुड़ जाता है।">
-              Every completed call appends an immutable SHA-256 fingerprint into the record book and generates a scannable verification QR code.
-            </p>
-            <dl class="specs">
-              <div><dt>15d</dt><dd data-en="Statutory allocation window" data-hi="कार्य आवंटन समय-सीमा">Statutory allocation window</dd></div>
-              <div><dt>QR</dt><dd data-en="Instant public proof check" data-hi="तुरंत QR प्रमाण जाँच">Instant public proof check</dd></div>
-              <div><dt>0</dt><dd data-en="Apps needed to make a call" data-hi="कॉल के लिए किसी ऐप की ज़रूरत नहीं">Apps needed to make a call</dd></div>
-            </dl>
-          </div>
-        </section>
-
-        <!-- Final DuoCase Glow CTA Card -->
-        <section class="buy section-shell">
-          <div class="buy__glow" aria-hidden="true"></div>
-          <div class="buy__inner">
-            <p class="eyebrow" data-en="Ready when you are" data-hi="शुरू करने के लिए तैयार">Ready when you are</p>
-            <h2><span data-en="One call." data-hi="एक कॉल।">One call.</span> <span data-en="Dated proof." data-hi="पक्की रसीद।">Dated proof.</span></h2>
-            <p class="buy__sub" data-en="Start a simulated voice call above or inspect saved receipts in the ledger." data-hi="ऊपर से वॉइस कॉल शुरू करें या रिकॉर्ड में सहेजी गई रसीदें देखें।">Start a simulated voice call above or inspect saved receipts in the ledger.</p>
-            <div class="buy__actions">
-              <a class="button button--light" href="#launch-section" data-en="Launch Studio" data-hi="स्टूडियो खोलें">Launch Studio</a>
-              <button class="button" type="button" data-goto="dash" data-en="Open Receipts" data-hi="रसीदें देखें">Open Receipts</button>
-            </div>
-          </div>
-        </section>
-      </div>
-
-      <!-- IN-CALL: spacious DuoCase dark studio console -->
-      <div class="incall section-shell" id="incall" hidden>
-        <div class="callbar card">
-          <div class="callbar-meta">
-            <span class="live-dot" aria-hidden="true"></span>
-            <span class="callbar-state" id="call-state">On call</span>
-            <span class="mono callbar-timer" id="call-timer">00:00</span>
-            <span class="mono callbar-caller" id="call-caller"></span>
-          </div>
-
-          <ol class="callsteps" id="callsteps" aria-label="Call progress"></ol>
-
-          <div class="callbar-chips">
-            <button class="chip" id="lang-chip" type="button" aria-label="Call language" aria-haspopup="menu" aria-expanded="false" aria-controls="lang-menu">Hindi</button>
-            <div id="lang-menu" role="menu" aria-label="Call language" hidden></div>
-            <button class="chip chip-ghost" id="sub-chip" type="button" aria-label="Subtitles">Subtitles</button>
-            <button class="chip chip-ghost" id="keypad-chip" type="button" aria-label="Keypad" aria-expanded="false" aria-controls="keypad">
-              <svg class="ic" aria-hidden="true"><use href="#i-keypad"/></svg>
-              <span data-en="Keypad" data-hi="कीपैड">Keypad</span>
-            </button>
-            <button class="chip chip-ghost" id="hold-chip" type="button" aria-pressed="false" title="Pause listening (H)">Hold (H)</button>
-            <button class="chip chip-danger" id="hangup-btn" type="button" aria-label="End call">
-              <span data-en="End call" data-hi="कॉल समाप्त">End call</span>
-            </button>
-          </div>
-        </div>
-
-        <div class="studio-grid">
-          <div class="studio-main">
-            <div class="voice-stage card">
-              <button class="mic" id="mic-btn" type="button" aria-label="Tap to talk" data-state="idle">
-                <span class="mic-rings" aria-hidden="true"><i></i><i></i><i></i></span>
-                <span class="mic-level" id="mic-level" aria-hidden="true"></span>
-                <svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="currentColor" d="M12 15a3.5 3.5 0 0 0 3.5-3.5v-6a3.5 3.5 0 1 0-7 0v6A3.5 3.5 0 0 0 12 15Zm6.25-3.5a.75.75 0 0 0-1.5 0 4.75 4.75 0 0 1-9.5 0 .75.75 0 0 0-1.5 0 6.26 6.26 0 0 0 5.5 6.2V20H8.5a.75.75 0 0 0 0 1.5h7a.75.75 0 0 0 0-1.5h-2.75v-2.3a6.26 6.26 0 0 0 5.5-6.2Z"/></svg>
-              </button>
-              <p class="mic-caption" id="mic-caption" data-en="Tap to talk" data-hi="बोलने के लिए टैप करें">Tap to talk</p>
-            </div>
-
-            <article class="agent card" id="agent-card" aria-live="polite">
-              <p class="card__label">
-                <span class="speaker" id="speaker" aria-hidden="true"><i></i><i></i><i></i></span>
-                <span data-en="Kaam Ki Rasid" data-hi="काम की रसीद">Kaam Ki Rasid</span>
-              </p>
-              <p class="agent-text" id="agent-text"></p>
-              <p class="agent-sub" id="agent-sub"></p>
-            </article>
-
-            <div class="slip card" id="caller-slip">
-              <p class="card__label" data-en="Caller" data-hi="आप">Caller</p>
-              <p class="slip-text" id="caller-text"><span class="muted">—</span></p>
-            </div>
-
-            <div class="replies card" aria-label="Sample replies">
-              <p class="card__label" data-en="Suggested replies" data-hi="सुझाए गए जवाब">Suggested replies</p>
-              <div class="chips" id="suggestions"></div>
-            </div>
-
-            <div class="keypad card" id="keypad" hidden>
-              <div class="keypad-head">
+              <div class="keypad" id="keypad" hidden>
                 <p class="keypad-hint" id="keypad-hint"></p>
                 <output class="keypad-buf mono" id="keypad-buf" aria-live="polite"></output>
-              </div>
-              <div class="keys" role="group" aria-label="Phone keypad">
-                <button type="button" data-key="1">1</button><button type="button" data-key="2">2</button><button type="button" data-key="3">3</button>
-                <button type="button" data-key="4">4</button><button type="button" data-key="5">5</button><button type="button" data-key="6">6</button>
-                <button type="button" data-key="7">7</button><button type="button" data-key="8">8</button><button type="button" data-key="9">9</button>
-                <button type="button" data-key="*">*</button><button type="button" data-key="0">0</button><button type="button" data-key="#" aria-label="Hash: send">#</button>
-              </div>
-            </div>
-
-            <details class="accordion" id="helper" open>
-              <summary data-en="Type reply &amp; tools" data-hi="लिखकर जवाब और विकल्प">Type reply &amp; tools</summary>
-              <div class="accordion-body">
-                <form class="say-form" id="say-form" autocomplete="off">
-                  <input class="input" id="say-input" placeholder="Type what the caller says…">
-                  <button class="button button--small" type="submit" data-en="Send" data-hi="भेजें">Send</button>
-                </form>
-                <div class="helper-actions">
-                  <label class="chip" id="photo-btn">
-                    <svg class="ic" aria-hidden="true"><use href="#i-camera"/></svg>
-                    <span data-en="Job card photo" data-hi="जॉब कार्ड फ़ोटो">Job card photo</span>
-                    <input type="file" accept="image/*" capture="environment" id="photo-input" hidden>
-                  </label>
-                  <button class="chip chip-ghost" type="button" id="sim-unclear" data-en="Unclear audio" data-hi="अस्पष्ट आवाज़">Unclear audio</button>
-                  <button class="chip chip-ghost" type="button" id="sim-silence" data-en="8 s silence" data-hi="8 सेकंड चुप्पी">8 s silence</button>
-                  <button class="chip chip-ghost" type="button" id="say-delete">Delete my data</button>
+                <div class="keys" role="group" aria-label="Phone keypad">
+                  <button type="button" data-key="1">1</button><button type="button" data-key="2">2</button><button type="button" data-key="3">3</button>
+                  <button type="button" data-key="4">4</button><button type="button" data-key="5">5</button><button type="button" data-key="6">6</button>
+                  <button type="button" data-key="7">7</button><button type="button" data-key="8">8</button><button type="button" data-key="9">9</button>
+                  <button type="button" data-key="*">*</button><button type="button" data-key="0">0</button><button type="button" data-key="#" aria-label="Hash: send">#</button>
                 </div>
               </div>
-            </details>
+            </div>
 
-            <details class="accordion" id="log-box">
-              <summary data-en="Call transcript" data-hi="कॉल प्रतिलेख">Call transcript</summary>
-              <div class="accordion-body">
-                <ol class="log-list" id="log-list"></ol>
+            <div class="replies" aria-label="Sample replies">
+              <p class="replies-label">Sample replies <span>tap one to say it · same pipeline as speech</span></p>
+              <div class="chips" id="suggestions"></div>
+            </div>
+          </div>
+
+          <div class="stage-main">
+            <div class="precall" id="precall">
+              <div class="call-intro">
+                <div class="call-map" aria-hidden="true">
+                  <img src="img/india-dots.png" alt="" width="960" height="1060">
+                  <span class="voice-wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+                </div>
+                <p class="eyebrow">Simulated call · फ़ोन पर अभ्यास</p>
+                <h2 class="precall-title">Ask for work by voice.<br><em>Get a dated receipt.</em></h2>
+                <p class="precall-note">Speak in your own language. We’ll read your request back so you can check it before it’s saved.</p>
               </div>
-            </details>
+              <div class="precall-controls">
+                <div class="precall-row precall-lang">
+                  <span class="field-label">Choose your call language</span>
+                  <div class="seg" id="lang-seg" role="radiogroup" aria-label="Language">
+                    <button type="button" role="radio" data-lang="hi" aria-checked="true" tabindex="0"><span class="lang-native" lang="hi">हिंदी</span><small>Hindi</small><small lang="hi">+ भोजपुरी · मगही · मैथिली</small></button>
+                    <button type="button" role="radio" data-lang="od" aria-checked="false" tabindex="-1"><span class="lang-native" lang="or">ଓଡ଼ିଆ</span><small>Odia</small></button>
+                    <button type="button" role="radio" data-lang="te" aria-checked="false" tabindex="-1"><span class="lang-native" lang="te">తెలుగు</span><small>Telugu</small></button>
+                    <button type="button" role="radio" data-lang="kn" aria-checked="false" tabindex="-1"><span class="lang-native" lang="kn">ಕನ್ನಡ</span><small>Kannada</small></button>
+                  </div>
+                </div>
+                <div class="precall-row precall-caller">
+                  <label class="field-label" for="caller-id">Sample caller ID</label>
+                  <input id="caller-id" class="input mono" inputmode="tel" autocomplete="off">
+                </div>
+                <button class="dial" id="dial-btn" type="button">
+                  <span class="dial-ring" aria-hidden="true"></span>
+                  <svg viewBox="0 0 24 24" width="34" height="34" aria-hidden="true"><path fill="currentColor" d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.6a1 1 0 0 1-.25 1z"/></svg>
+                  <span class="dial-label">कॉल करें · Call</span>
+                </button>
+              </div>
+              <p class="precall-hint" id="precall-hint">Allow microphone access when prompted. You can also type your replies.</p>
+              <ol class="how" aria-label="How it works">
+                <li><svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg><b>बोलिए · Speak</b>
+                  <span>Give your name, job card, village and work dates.</span></li>
+                <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><b>जाँचें · Confirm</b>
+                  <span>Correct any detail by voice or use the keypad for numbers.</span></li>
+                <li><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg><b>रसीद · Receipt</b>
+                  <span>Check your receipt by QR and track your work deadline.</span></li>
+              </ol>
+            </div>
+
+            <div class="incall" id="incall" hidden>
+              <div class="callbar">
+                <div class="callbar-main">
+                  <span class="live-dot" aria-hidden="true"></span>
+                  <span class="callbar-state" id="call-state">On call</span>
+                  <span class="mono callbar-timer" id="call-timer">00:00</span>
+                  <span class="mono callbar-caller" id="call-caller"></span>
+                </div>
+                <ol class="callsteps" id="callsteps" aria-label="Call progress"></ol>
+                <div class="callbar-chips">
+                  <button class="chip" id="lang-chip" type="button" aria-label="Call language" aria-haspopup="menu" aria-expanded="false" aria-controls="lang-menu" lang="hi">हिंदी</button>
+                  <div id="lang-menu" role="menu" aria-label="Call language" hidden></div>
+                  <button class="chip chip-ghost" id="sub-chip" type="button" aria-label="Subtitles">Aa</button>
+                  <button class="chip chip-ghost" id="keypad-chip" type="button" aria-label="Phone keypad" aria-expanded="false" aria-controls="keypad"><svg class="ic" aria-hidden="true"><use href="#i-keypad"/></svg></button>
+                  <button class="chip chip-ghost" id="hold-chip" type="button" aria-pressed="false" title="Stop listening while you talk to the room (key: H)">⏸ Hold (H)</button>
+                </div>
+              </div>
+
+              <div class="talk">
+                <article class="agent" id="agent-card" aria-live="polite">
+                  <p class="agent-label"><span class="speaker" id="speaker" aria-hidden="true"><i></i><i></i><i></i></span>
+                    Kaam Ki Rasid · <span class="dv">काम की रसीद</span></p>
+                  <p class="agent-text" id="agent-text"></p>
+                  <p class="agent-sub" id="agent-sub"></p>
+                </article>
+
+                <div class="slip" id="caller-slip">
+                  <p class="slip-label">Caller · <span class="dv">आप</span></p>
+                  <p class="slip-text" id="caller-text"><span class="muted">…</span></p>
+                </div>
+
+                <details class="helper" id="helper" open>
+                  <summary>Helper &amp; demo controls <span class="muted">(same pipeline as speech)</span></summary>
+                  <form class="say-form" id="say-form" autocomplete="off">
+                    <input class="input" id="say-input" placeholder="Type what the caller says… / जो बोला गया, लिखें" lang="hi">
+                    <button class="btn btn-ink" type="submit">Send</button>
+                  </form>
+                  <div class="helper-actions">
+                    <label class="btn btn-line" id="photo-btn"><svg class="ic" aria-hidden="true"><use href="#i-camera"/></svg> Job card photo
+                      <input type="file" accept="image/*" capture="environment" id="photo-input" hidden></label>
+                    <button class="btn btn-line" type="button" id="sim-unclear">Simulate unclear audio</button>
+                    <button class="btn btn-line" type="button" id="sim-silence">Simulate 8 s silence</button>
+                    <button class="btn btn-line" type="button" id="say-delete">“मेरा डेटा हटाओ”</button>
+                  </div>
+                </details>
+
+                <details class="log" id="log-box">
+                  <summary>Call transcript</summary>
+                  <ol class="log-list" id="log-list"></ol>
+                </details>
+              </div>
+
+              <div class="record">
+                <section class="readback" id="readback" aria-labelledby="rb-title">
+                  <h3 id="rb-title" class="section-title">मैंने क्या सुना <span>What I heard · read-back</span></h3>
+                  <dl class="rb-list" id="rb-list"></dl>
+                </section>
+                <div id="receipt-slot"></div>
+                <div id="case-slot"></div>
+              </div>
+            </div>
+
+            <div class="aftercall" id="aftercall" hidden>
+              <p class="eyebrow" id="after-eyebrow">Call ended</p>
+              <div id="after-receipt"></div>
+              <div class="after-actions">
+                <button class="btn btn-ink" type="button" id="again-btn">New call</button>
+                <button class="btn btn-line" type="button" data-goto="dash">Open receipts</button>
+              </div>
+            </div>
           </div>
-
-          <aside class="studio-side">
-            <section class="readback card" id="readback" aria-labelledby="rb-title">
-              <h2 id="rb-title" class="card-title" data-en="Captured details" data-hi="दर्ज की गई जानकारी">Captured details</h2>
-              <dl class="rb-list" id="rb-list"></dl>
-            </section>
-            <div id="receipt-slot"></div>
-            <div id="case-slot"></div>
-          </aside>
         </div>
-      </div>
-
-      <!-- AFTER-CALL -->
-      <div class="aftercall section-shell" id="aftercall" hidden>
-        <div class="after-head">
-          <p class="eyebrow" id="after-eyebrow">Call ended</p>
-          <div class="after-actions">
-            <button class="button" type="button" id="again-btn" data-en="New call" data-hi="नई कॉल">New call</button>
-            <button class="button button--light" type="button" data-goto="dash" data-en="Open receipts" data-hi="रसीदें देखें">Open receipts</button>
-          </div>
-        </div>
-        <div id="after-receipt"></div>
-      </div>
-    </section>
-
-    <!-- ============================== RECEIPTS ============================== -->
-    <section class="view view-dash section-shell" id="view-dash" aria-labelledby="tab-dash" hidden>
-      <div class="view-head">
-        <div>
-          <p class="eyebrow" data-en="Ledger &amp; Proof" data-hi="रिकॉर्ड और प्रमाण">Ledger &amp; Proof</p>
-          <h1 class="view-title" data-en="Receipts" data-hi="रसीदें">Receipts</h1>
-        </div>
-        <div class="sample-row">
-          <button class="chip" type="button" id="add-samples" data-en="Load sample receipts" data-hi="नमूना रसीदें जोड़ें">Load sample receipts</button>
-          <button class="chip chip-ghost" type="button" id="clear-samples" data-en="Clear samples" data-hi="नमूने हटाएँ">Clear samples</button>
-        </div>
-      </div>
-
-      <div class="totals" id="totals"></div>
-      <p class="book-line" id="book-line"></p>
-
-      <section class="phone-box card" id="phone-box" aria-labelledby="phone-title" hidden>
-        <h2 class="card-title" id="phone-title" data-en="Phone line" data-hi="फ़ोन लाइन">Phone line</h2>
-        <p class="phone-line" id="phone-line"></p>
-        <form class="dial-form" id="dial-form" hidden>
-          <label class="field-label" for="dial-number" data-en="Call a worker back" data-hi="कामगार को कॉल बैक करें">Call a worker back</label>
-          <div class="dial-row">
-            <input class="input mono" id="dial-number" type="tel" inputmode="tel" autocomplete="off" maxlength="20" placeholder="+91 98765 43210" required>
-            <select class="input" id="dial-lang" aria-label="Language of the call">
-              <option value="hi">Hindi</option>
-              <option value="od">Odia</option>
-              <option value="te">Telugu</option>
-              <option value="kn">Kannada</option>
-            </select>
-            <button class="button button--small" type="submit">
-              <svg class="ic" aria-hidden="true"><use href="#i-phone"/></svg>
-              <span data-en="Call" data-hi="कॉल करें">Call</span>
-            </button>
-          </div>
-        </form>
-        <div class="phone-live" id="phone-live" aria-live="polite"></div>
       </section>
 
-      <div class="dash-aux">
-        <details class="accordion" open>
-          <summary data-en="Village breakdown" data-hi="गाँव के अनुसार सारांश">Village breakdown</summary>
-          <div class="accordion-body">
-            <div id="village-table"></div>
+      <!-- ============================== DASHBOARD ============================== -->
+      <section class="view view-dash" id="view-dash" aria-labelledby="tab-dash" hidden>
+        <div class="dash">
+          <div class="dash-side">
+            <div class="dash-head">
+              <h2 class="view-title">रसीदें <span>Receipts</span></h2>
+              <div class="totals" id="totals"></div>
+            </div>
+            <p class="book-line" id="book-line"></p>
+            <section class="villages">
+              <h3 class="section-title">गाँव के हिसाब से <span>Which villages are being ignored</span></h3>
+              <div id="village-table"></div>
+            </section>
+            <details class="sms-box">
+              <summary><span class="section-title">SMS outbox <span>simulated</span></span></summary>
+              <ul class="sms-list" id="sms-list"></ul>
+            </details>
+            <div class="sample-row">
+              <button class="btn btn-line" type="button" id="add-samples">Load sample receipts</button>
+              <button class="btn btn-line" type="button" id="clear-samples">Clear sample receipts</button>
+            </div>
           </div>
-        </details>
-
-        <details class="accordion">
-          <summary data-en="SMS outbox (simulated)" data-hi="SMS आउटबॉक्स (डेमो)">SMS outbox (simulated)</summary>
-          <div class="accordion-body">
-            <ul class="sms-list" id="sms-list"></ul>
+          <div class="dash-main">
+            <section class="phone-box" id="phone-box" aria-labelledby="phone-title" hidden>
+              <h3 class="section-title" id="phone-title">फ़ोन लाइन <span>Real phone calls</span></h3>
+              <p class="phone-line" id="phone-line"></p>
+              <form class="dial-form" id="dial-form" hidden>
+                <label class="dial-label" for="dial-number">Call a worker back <small>for a worker who asked for a call · the call starts with the consent question</small></label>
+                <div class="dial-row">
+                  <input class="input mono" id="dial-number" type="tel" inputmode="tel" autocomplete="off" maxlength="20" placeholder="+91 98765 43210" required>
+                  <select class="input" id="dial-lang" aria-label="Language of the call"><option value="hi">हिंदी · Hindi</option><option value="od">ଓଡ଼ିଆ · Odia</option><option value="te">తెలుగు · Telugu</option><option value="kn">ಕನ್ನಡ · Kannada</option></select>
+                  <button class="btn btn-ink" type="submit"><svg class="ic" aria-hidden="true"><use href="#i-phone"/></svg> Call</button>
+                </div>
+              </form>
+              <div class="phone-live" id="phone-live" aria-live="polite"></div>
+            </section>
+            <div class="req-list" id="req-list"></div>
           </div>
-        </details>
-      </div>
-
-      <div class="req-list" id="req-list"></div>
-    </section>
-
-    <!-- ============================== SETTINGS ============================== -->
-    <section class="view view-settings section-shell" id="view-settings" aria-labelledby="tab-settings" hidden>
-      <div class="view-head">
-        <div>
-          <p class="eyebrow" data-en="Configuration" data-hi="कॉन्फ़िगरेशन">Configuration</p>
-          <h1 class="view-title" data-en="Settings" data-hi="सेटिंग">Settings</h1>
         </div>
-      </div>
+      </section>
 
-      <div class="status-grid" id="status-grid"></div>
-
-      <form id="settings-form" class="settings-form" autocomplete="off">
-        <fieldset class="card">
-          <legend data-en="Device Preferences" data-hi="डिवाइस विकल्प">Device Preferences</legend>
-          <label class="toggle">
-            <input type="checkbox" id="opt-autolisten" checked>
-            <span data-en="Open the microphone automatically after the agent speaks" data-hi="एजेंट के बोलने के बाद माइक्रोफ़ोन अपने आप चालू करें">Open the microphone automatically after the agent speaks</span>
-          </label>
-          <div class="field-grid">
-            <div>
-              <label class="field-label" for="opt-subs" data-en="Subtitles under agent prompt" data-hi="एजेंट की लाइन के नीचे उपशीर्षक">Subtitles under agent prompt</label>
-              <select id="opt-subs" class="input">
-                <option value="roman">Hinglish (romanised)</option>
-                <option value="en">English</option>
-                <option value="off">Off</option>
-              </select>
-            </div>
-            <div>
-              <label class="field-label" for="opt-rate" data-en="Browser voice speed" data-hi="ब्राउज़र आवाज़ की गति">Browser voice speed</label>
-              <input type="range" id="opt-rate" min="0.7" max="1.2" step="0.05" value="0.95">
-            </div>
+      <!-- ============================== SETTINGS ============================== -->
+      <section class="view view-settings" id="view-settings" aria-labelledby="tab-settings" hidden>
+        <div class="settings">
+          <div class="settings-side">
+            <h2 class="view-title">सेटिंग <span>Settings</span></h2>
+            <div class="status-grid" id="status-grid"></div>
           </div>
-        </fieldset>
-
-        <fieldset class="card">
-          <legend data-en="Call Defaults" data-hi="कॉल डिफ़ॉल्ट">Call Defaults</legend>
-          <div class="field-grid">
-            <div>
-              <label class="field-label" for="s-caller" data-en="Fallback caller ID" data-hi="डिफ़ॉल्ट कॉलर नंबर">Fallback caller ID</label>
-              <input class="input mono" id="s-caller">
-            </div>
-            <div>
-              <label class="field-label" for="s-state" data-en="Default state" data-hi="डिफ़ॉल्ट राज्य">Default state</label>
-              <select class="input" id="s-state"><option>Bihar</option><option>Jharkhand</option><option>Odisha</option><option>Andhra Pradesh</option><option>Telangana</option><option>Karnataka</option></select>
-            </div>
-            <div>
-              <label class="field-label" for="s-helpline" data-en="Helpline in SMS" data-hi="SMS में हेल्पलाइन नंबर">Helpline in SMS</label>
-              <input class="input mono" id="s-helpline">
-            </div>
-            <div>
-              <label class="field-label" for="s-greet" data-en="Returning caller greeting" data-hi="लौटने वाले कॉलर का अभिवादन">Returning caller greeting</label>
-              <select class="input" id="s-greet">
-                <option value="phone">Greet by name on phone line</option>
-                <option value="all">Also on this screen</option>
-                <option value="off">Never: every call starts fresh</option>
-              </select>
-            </div>
+          <div class="settings-main">
+            <form id="settings-form" class="settings-form" autocomplete="off">
+              <fieldset>
+                <legend>On this device</legend>
+                <label class="toggle"><input type="checkbox" id="opt-autolisten" checked> Open the mic automatically after the agent speaks (like a phone call)</label>
+                <label class="field-label" for="opt-subs">Subtitles under the agent's line</label>
+                <select id="opt-subs" class="input"><option value="roman">Hinglish (romanised)</option><option value="en">English</option><option value="off">Off</option></select>
+                <label class="field-label" for="opt-rate">Browser voice speed</label>
+                <input type="range" id="opt-rate" min="0.7" max="1.2" step="0.05" value="0.95">
+              </fieldset>
+              <fieldset>
+                <legend>Call</legend>
+                <label class="field-label" for="s-caller">Fallback caller ID <span class="tag">used only if the call screen has none</span></label>
+                <input class="input mono" id="s-caller">
+                <label class="field-label" for="s-state">State when the job card is not readable</label>
+                <select class="input" id="s-state"><option>Bihar</option><option>Jharkhand</option><option>Odisha</option><option>Andhra Pradesh</option><option>Telangana</option><option>Karnataka</option></select>
+                <label class="field-label" for="s-helpline">Helpline in SMS</label>
+                <input class="input mono" id="s-helpline">
+                <label class="field-label" for="s-greet">Caller who already has a receipt <span class="tag">name check first, status only</span></label>
+                <select class="input" id="s-greet"><option value="phone">Greet by name on the phone line</option><option value="all">Also on this call screen (demo: uses the caller ID above the call)</option><option value="off">Never: every call starts fresh</option></select>
+              </fieldset>
+              <fieldset>
+                <legend>Who to call for help</legend>
+                <label class="field-label" for="s-union-name">Workers' union</label>
+                <input class="input" id="s-union-name"><input class="input mono" id="s-union-phone" aria-label="Union phone">
+                <label class="field-label" for="s-block-name">Block office</label>
+                <input class="input" id="s-block-name"><input class="input mono" id="s-block-phone" aria-label="Block office phone">
+              </fieldset>
+              <fieldset>
+                <legend>Printed papers and grievance day <span class="tag">said at the end of a call</span></legend>
+                <label class="field-label" for="s-helper-name">Helper who hands over the printed papers</label>
+                <input class="input" id="s-helper-name" maxlength="60" placeholder="e.g. Sunita didi">
+                <label class="field-label" for="s-helper-place">Where</label>
+                <input class="input" id="s-helper-place" maxlength="80" placeholder="e.g. panchayat bhavan">
+                <label class="field-label" for="s-helper-hours">When</label>
+                <input class="input" id="s-helper-hours" maxlength="60" placeholder="e.g. 10 to 1 every day">
+                <label class="field-label" for="s-grievance-day">Weekly grievance day <span class="tag">Sch. I para 28(a)</span></label>
+                <select class="input" id="s-grievance-day"><option value="">Not set</option><option value="0">Monday</option><option value="1">Tuesday</option><option value="2">Wednesday</option><option value="3">Thursday</option><option value="4">Friday</option><option value="5">Saturday</option><option value="6">Sunday</option></select>
+                <p class="muted small">Leave the helper's name or place empty and the call says nothing about it. The words are said as
+                  typed, so type them in the language the calls use.</p>
+              </fieldset>
+              <fieldset>
+                <legend>Receipt check (QR code)</legend>
+                <label class="field-label" for="s-public">Public address <span class="tag">where phones can reach this app</span></label>
+                <input class="input mono" id="s-public" placeholder="https://your-tunnel.trycloudflare.com" inputmode="url" spellcheck="false">
+                <p class="muted small">The QR code on each receipt opens this address + /v/… so anyone can check it. Leave empty to use
+                  the address in this browser. Phones cannot open “localhost”: use a tunnel or this laptop's Wi-Fi address (see README).
+                  Receipts already made keep the address they were printed with.</p>
+              </fieldset>
+              <fieldset class="span-2">
+                <legend>Deadlines after the due date <span class="tag tag-warn">sample lists</span></legend>
+                <p class="muted small">Daily wage rate, used in the wage-delay claim (from 1 July 2026: ₹300 in Bihar, Jharkhand and
+                  Odisha, ₹312 in Andhra Pradesh, ₹308 in Telangana, ₹382 in Karnataka; check the latest notification). Holidays don't count towards a complaint's 7 working days;
+                  Sundays never do. List MM-DD for every year or YYYY-MM-DD for one day. The samples list national holidays
+                  only: add your state's list.</p>
+                <div id="clock-editor"></div>
+              </fieldset>
+              <fieldset class="span-2">
+                <legend>Farm-season pause <span class="tag tag-warn">sample dates</span></legend>
+                <p class="muted small">Each state notifies up to 60 days a year when job-guarantee work pauses for sowing and harvest.
+                  These dates are labelled samples — replace them with your state's notification. Format: MM-DD.</p>
+                <div id="pause-editor"></div>
+              </fieldset>
+              <fieldset id="auth-box">
+                <legend>Helper sign-in</legend>
+                <p class="muted small" id="auth-note"></p>
+                <button class="btn btn-line btn-sm" type="button" id="logout" hidden>Sign out</button>
+              </fieldset>
+              <div class="settings-actions">
+                <button class="btn btn-ink" type="submit">Save settings</button>
+                <button class="btn btn-line" type="button" id="reset-settings">Reset to samples</button>
+                <p class="save-note" id="save-note" aria-live="polite"></p>
+              </div>
+            </form>
           </div>
-        </fieldset>
-
-        <fieldset class="card">
-          <legend data-en="Helpline Contacts" data-hi="सहायता संपर्क">Helpline Contacts</legend>
-          <div class="field-grid">
-            <div>
-              <label class="field-label" for="s-union-name" data-en="Workers' union name" data-hi="मज़दूर यूनियन का नाम">Workers' union name</label>
-              <input class="input" id="s-union-name">
-            </div>
-            <div>
-              <label class="field-label" for="s-union-phone" data-en="Workers' union phone" data-hi="यूनियन फ़ोन">Workers' union phone</label>
-              <input class="input mono" id="s-union-phone">
-            </div>
-            <div>
-              <label class="field-label" for="s-block-name" data-en="Block office name" data-hi="प्रखंड कार्यालय का नाम">Block office name</label>
-              <input class="input" id="s-block-name">
-            </div>
-            <div>
-              <label class="field-label" for="s-block-phone" data-en="Block office phone" data-hi="प्रखंड फ़ोन">Block office phone</label>
-              <input class="input mono" id="s-block-phone">
-            </div>
-          </div>
-        </fieldset>
-
-        <fieldset class="card">
-          <legend data-en="Printed Papers &amp; Grievance Day" data-hi="प्रिंटेड कागज़ात और सुनवाई दिवस">Printed Papers &amp; Grievance Day</legend>
-          <div class="field-grid">
-            <div>
-              <label class="field-label" for="s-helper-name" data-en="Helper name" data-hi="सहयोगी का नाम">Helper name</label>
-              <input class="input" id="s-helper-name" maxlength="60" placeholder="e.g. Sunita didi">
-            </div>
-            <div>
-              <label class="field-label" for="s-helper-place" data-en="Location" data-hi="स्थान">Location</label>
-              <input class="input" id="s-helper-place" maxlength="80" placeholder="e.g. Panchayat bhavan">
-            </div>
-            <div>
-              <label class="field-label" for="s-helper-hours" data-en="Hours" data-hi="समय">Hours</label>
-              <input class="input" id="s-helper-hours" maxlength="60" placeholder="e.g. 10 to 1 every day">
-            </div>
-            <div>
-              <label class="field-label" for="s-grievance-day" data-en="Weekly grievance day" data-hi="साप्ताहिक सुनवाई दिवस">Weekly grievance day</label>
-              <select class="input" id="s-grievance-day">
-                <option value="">Not set</option><option value="0">Monday</option><option value="1">Tuesday</option>
-                <option value="2">Wednesday</option><option value="3">Thursday</option><option value="4">Friday</option>
-                <option value="5">Saturday</option><option value="6">Sunday</option>
-              </select>
-            </div>
-          </div>
-        </fieldset>
-
-        <fieldset class="card">
-          <legend data-en="Receipt QR Address" data-hi="रसीद QR पता">Receipt QR Address</legend>
-          <label class="field-label" for="s-public" data-en="Public URL" data-hi="सार्वजनिक URL">Public URL</label>
-          <input class="input mono" id="s-public" placeholder="https://your-tunnel.trycloudflare.com" inputmode="url" spellcheck="false">
-          <p class="muted small" data-en="QR codes on new receipts open this address + /v/... Leave empty to use this browser's origin." data-hi="नई रसीदों के QR कोड इस पते पर खुलेंगे। वर्तमान ब्राउज़र पते के लिए खाली छोड़ें।">
-            QR codes on new receipts open this address + /v/... Leave empty to use this browser's origin.
-          </p>
-        </fieldset>
-
-        <fieldset class="card">
-          <legend data-en="Wage Rates &amp; Holidays" data-hi="मज़दूरी दरें और अवकाश">Wage Rates &amp; Holidays</legend>
-          <p class="muted small" data-en="Daily statutory wage rate and state holidays (MM-DD or YYYY-MM-DD)." data-hi="दैनिक मज़दूरी दर और राज्य के अवकाश (MM-DD या YYYY-MM-DD)।">Daily statutory wage rate and state holidays (MM-DD or YYYY-MM-DD).</p>
-          <div id="clock-editor"></div>
-        </fieldset>
-
-        <fieldset class="card">
-          <legend data-en="Farm-Season Pause Windows" data-hi="कृषि मौसम विराम अवधि">Farm-Season Pause Windows</legend>
-          <p class="muted small" data-en="Up to 60 days per year when demand clocks pause for sowing or harvest (MM-DD)." data-hi="बुवाई या कटाई के दौरान प्रति वर्ष 60 दिनों तक की विराम अवधि (MM-DD)।">Up to 60 days per year when demand clocks pause for sowing or harvest (MM-DD).</p>
-          <div id="pause-editor"></div>
-        </fieldset>
-
-        <fieldset class="card" id="auth-box">
-          <legend data-en="Helper Sign-In" data-hi="हेल्पर लॉगिन">Helper Sign-In</legend>
-          <p class="muted small" id="auth-note"></p>
-          <button class="chip" type="button" id="logout" hidden data-en="Sign out" data-hi="लॉग आउट">Sign out</button>
-        </fieldset>
-
-        <div class="settings-actions">
-          <button class="button" type="submit" data-en="Save settings" data-hi="सेटिंग सहेजें">Save settings</button>
-          <button class="button button--light" type="button" id="reset-settings" data-en="Reset to samples" data-hi="डिफ़ॉल्ट पर रीसेट करें">Reset to samples</button>
-          <p class="save-note" id="save-note" aria-live="polite"></p>
         </div>
-      </form>
-    </section>
-
-    <footer class="footer section-shell">
-      <span data-en="Kaam Ki Rasid" data-hi="काम की रसीद">Kaam Ki Rasid</span>
-      <span data-en="Voice demand & cryptographic ledger" data-hi="आवाज़ आधारित रोज़गार माँग और सुरक्षित रसीद">Voice demand &amp; cryptographic ledger</span>
-      <span data-en="English / हिन्दी" data-hi="English / हिन्दी">English / हिन्दी</span>
-    </footer>
-  </main>
+      </section>
+    </main>
+  </div>
 
   <div class="login-wrap" id="login" hidden>
-    <form class="login-card card" id="login-form" autocomplete="off">
-      <h2 data-en="Helper Sign-In" data-hi="हेल्पर लॉगिन">Helper Sign-In</h2>
-      <p class="muted small" data-en="Enter the helper PIN to access receipts and live calls." data-hi="रसीदें और लाइव कॉल देखने के लिए हेल्पर पिन दर्ज करें।">Enter the helper PIN to access receipts and live calls.</p>
-      <label class="field-label" for="login-pin" data-en="Helper PIN" data-hi="हेल्पर पिन">Helper PIN</label>
+    <form class="login-card" id="login-form" autocomplete="off">
+      <img src="img/stamp.svg" alt="" width="48" height="48">
+      <h2>हेल्पर लॉगिन <span>Helper sign-in</span></h2>
+      <p class="muted small">Receipts hold workers' names, phone numbers and recordings, so this screen is for union helpers only.</p>
+      <label class="field-label" for="login-pin">Helper PIN</label>
       <input class="input mono" id="login-pin" type="password" inputmode="numeric" autocomplete="current-password" required>
-      <button class="button" type="submit" data-en="Sign in" data-hi="साइन इन">Sign in</button>
+      <button class="btn btn-ink" type="submit">Sign in</button>
       <p class="login-err" id="login-err" role="alert"></p>
     </form>
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-  <script type="module" src="js/app.js?v=6.0.0"></script>
+  <script type="module" src="js/app.js?v=1.11.0"></script>
 </body>
 </html>

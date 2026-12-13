@@ -11,7 +11,7 @@ import logging
 
 import httpx
 
-from . import config, metrics
+from . import config, metrics, resilience
 from .prompts import SPEECH_CODES
 
 log = logging.getLogger("kkr.speech")
@@ -32,20 +32,31 @@ async def _capped(work, seconds: float, what: str):
     SpeechError like any other failure, so the caller falls back at once (it used to wait 25 s per attempt, and a
     network error came back as a 500)."""
     dep = "sarvam_stt" if what == "speech-to-text" else "sarvam_tts"  # v1.9.1: each fallback counted (Prometheus)
+    breaker = resilience.SARVAM_STT if dep == "sarvam_stt" else resilience.SARVAM_TTS
+    if not breaker.allow():  # v1.12.0: Sarvam failed again and again: fall back at once, no timeout to sit out
+        work.close()
+        metrics.FALLBACKS.inc(dependency=dep, reason="circuit_open")
+        raise SpeechError(f"Sarvam {what} is paused after repeated failures")
     try:
-        return await asyncio.wait_for(work, timeout=seconds)
+        out = await asyncio.wait_for(work, timeout=seconds)
     except SpeechError:
+        breaker.failure()
         metrics.FALLBACKS.inc(dependency=dep, reason="error")
         raise
     except (asyncio.TimeoutError, httpx.TimeoutException):
+        breaker.failure()
         metrics.FALLBACKS.inc(dependency=dep, reason="timeout")
         raise SpeechError(f"Sarvam {what} took longer than {seconds:g} s") from None
     except httpx.HTTPError as e:
+        breaker.failure()
         metrics.FALLBACKS.inc(dependency=dep, reason="unreachable")
         raise SpeechError(f"Sarvam {what} unreachable: {type(e).__name__}") from None
     except ValueError as e:  # a reply that isn't the JSON we expect
+        breaker.failure()
         metrics.FALLBACKS.inc(dependency=dep, reason="unreadable")
         raise SpeechError(f"Sarvam {what} sent an unreadable reply: {e}"[:300]) from None
+    breaker.success()
+    return out
 
 
 async def transcribe(audio: bytes, filename: str, content_type: str, lang: str, timeout: float | None = None) -> dict:

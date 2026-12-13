@@ -18,7 +18,7 @@ when every third-party service is slow or gone.
 4. **Privacy by construction.** Consent first, data minimisation (the durable record begins at the confirmed
    receipt), redaction of OTP / bank / Aadhaar mentions, delete on request with an untraceable tombstone, and a public
    check page that shows no personal data.
-5. **Small, legible, testable.** No framework on the frontend, no build step, one SQLite file, 966 tests that read
+5. **Small, legible, testable.** No framework on the frontend, no build step, one SQLite file, 1,066 tests that read
    like the scenarios they protect.
 
 ## System context
@@ -201,7 +201,7 @@ flowchart LR
 | Database writes | one SQLite connection guarded by a re-entrant lock; every write is a short transaction | `store.Store` |
 | Slow models never hold a turn | LLM requests run on a 4-thread pool with a hard deadline; late answers are dropped | `llm._pool` |
 | Background work | Twilio recording start and clean-up run on daemon threads; the Twilio account type is checked at start-up | `main.py`, `phone.check_account_soon` |
-| Bounded memory | at most 200 live calls (least recent dropped), bounded voice cache and spoken-line list | `main._calls`, `_tts_cache`, `_spoken` |
+| Bounded memory, no dropped calls | live calls expire only when ended (30 min) or silent (2 h); a full table (5,000 per instance) refuses NEW calls with 503 instead of evicting one; bounded voice cache and spoken-line list | `callstate.MemoryCalls` / `RedisCalls`, `_tts_cache`, `_spoken` |
 | Bounded input | 25 MB call recording, 4 MB utterance, 12 MB image, 64 KB phone webhook body (413 above) | `main.MAX_*`, `phone.py` |
 
 ## Deployment
@@ -239,11 +239,11 @@ The code is already split along the lines a larger deployment needs, so each ste
 * `backend/app/dialogue.py` `Call.turn`: the whole conversation logic in one place.
 * `backend/app/nlu/lexicon.py`: every word list, with the reason each is matched the way it is.
 * `backend/app/rules.py`: the Act's clocks.
-* `backend/tests/`: 966 tests named as sentences, e.g. `test_confusion_is_never_a_no`.
+* `backend/tests/`: 1,066 tests named as sentences, e.g. `test_confusion_is_never_a_no`.
 * [SCENARIOS.md](SCENARIOS.md): every real-world situation and the test that proves it.
 
-## Optional scale-out backends (v1.10.0)
+## Optional scale-out backends (v1.10.0, v1.11.0)
 
-PostgreSQL for the record book, Redis for shared sign-in state, RQ workers for background jobs, Prometheus metrics with
+PostgreSQL for the record book, Redis for calls in progress (v1.11.0) and shared sign-in state, RQ workers for background jobs, Prometheus metrics with
 a Grafana dashboard, and a telephony seam with Twilio and Exotel adapters. Each is one setting away and falls back
 safely; the design, the reasons for each choice and how each scales are in [SCALING.md](SCALING.md).

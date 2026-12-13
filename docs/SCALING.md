@@ -97,6 +97,10 @@ than these jobs need, and ARQ is asyncio-only while these functions are synchron
 fallbacks by dependency, background jobs, and 5xx rate. Route labels are templates (`/api/calls/{cid}/turn`), so the
 number of series stays small however many calls run.
 
+Counters live in each process. The compose files run one uvicorn process per container, so each scrape is exact;
+with several workers in one container (`uvicorn --workers N`) a scrape answers from whichever worker took it, so
+scale by containers when the numbers matter, and use the soak test's JSON report for whole-system load figures.
+
 ## Telephony: Twilio and Exotel behind one seam
 
 `app/telephony.py` gives the app one interface for the carrier: `configured()` and `place_call(to, answer_url,
@@ -111,16 +115,104 @@ status_url)`. `TELEPHONY_PROVIDER` picks it (`twilio` by default).
 - **Next on this seam:** running the spoken dialogue itself on Exotel through its streaming voice-bot applet, which
   sends call audio over a WebSocket to the same speech pipeline the browser and Twilio lines already use.
 
-## Many instances: what is shared and what is per call
+## Live calls: in Redis, shared by every instance, kept across restarts (v1.11.0)
+
+`CALL_STATE=redis` (with `REDIS_URL`) moves every call in progress into Redis (`app/callstate.py`):
+
+- **Shared by instances.** Each call is a JSON document (`kkr:call:<id>`) with a version number. Any instance can
+  answer any turn of any call, so a load balancer needs no sticky routing.
+- **One turn at a time, fleet-wide.** A per-call distributed lock (`SET NX PX` with a random token, released only by
+  its owner, freeing itself after 30 s if its holder died) serialises the turns of one call across instances, while
+  different calls never wait on each other.
+- **Survives restarts.** A restarted instance reloads a call on its next turn and carries on where it stopped; the
+  tests restart mid-call and the call still ends in its receipt.
+- **Never dropped to make room.** Up to v1.10.0 the 201st live call pushed out the oldest. Now an ended call leaves
+  `ENDED_CALL_TTL_SECONDS` (30 min) after its last turn and a silent one after `CALL_TTL_SECONDS` (2 h); a full table
+  (`MAX_LIVE_CALLS`, 5,000 per instance) answers new calls "busy, try again" (HTTP 503 with `Retry-After`, or a
+  polite spoken message on the phone line) instead of evicting anyone.
+- **Redis outage.** The instance keeps serving the calls it holds from its local copy and writes them back when
+  Redis returns; a call Redis lost (restart without persistence) is written back from the instance that has it.
+- **Plain data only.** Stored state is JSON (dates tagged), never pickled objects, so the store cannot be made to run
+  code. The services a call uses are rebuilt from its origin and demo date on whichever instance loads it.
+
+## Retries never duplicate anything (v1.11.0)
+
+- **Turns:** send an `Idempotency-Key` header per turn; a retry with the same key gets the first answer and the turn
+  is not run again (so a lost answer can never turn one "yes" into two). The call screen does this and retries a
+  turn twice after a network drop or a 503.
+- **Starting a call:** a retried `POST /api/calls` with the same key returns the call it already started.
+- **Receipts:** at most one receipt per call, enforced by the database (`receipt_calls` primary key). A second save
+  of the same call returns the first receipt and writes no new record-book line, even when two instances race.
+- Each suppressed duplicate is counted in `kkr_duplicates_suppressed_total{kind}`.
+
+## Duplicate telephony webhooks (v1.12.0)
+
+Twilio retries a webhook when the first attempt could not connect, and, with connection overrides such as `#rp=rt`,
+also after a read timeout; a tunnel or proxy can resend a request too. Every `<Gather>` the app sends now carries
+the step it belongs to (`/phone/turn?c=<call>&s=<step>`). Twilio signs the whole address, so the step cannot be
+changed without failing the signature check (403).
+
+- The first request for a step takes it under the call's lock (`_phone_claim`); a second request for the same step
+  gets the first answer's TwiML again (`_phone_repeat`), waiting up to 12 s if the first is still working on it
+  (Twilio allows 15 s). The caller's "yes" is never applied to the next question, and no receipt is saved twice.
+- A repeated first webhook (`/phone/voice`, same `CallSid`, no answer taken yet) returns the same TwiML; two copies
+  arriving at the same moment still make one call (look-up and registration are one step under the table lock).
+- A repeated status callback hangs up once; a repeated recording callback keeps one copy (by `RecordingSid`).
+- If the call's state is briefly out of reach (Redis away and this instance never served the call), the webhook
+  answers with one second of silence and a `<Redirect>` to the same signed address, instead of Twilio's "an
+  application error has occurred".
+- Each repeat is counted in `kkr_duplicates_suppressed_total{kind="phone_webhook"}`.
+
+Tested in `tests/test_phone_dedupe_v1120.py` (10 tests) and live, signed like Twilio, by
+`tools/chaos_test.py --only duplicate_webhooks` (every webhook of every call sent twice at the same moment).
+
+## Receipts first, PDFs after (v1.12.0)
+
+Sealing a receipt takes about 1 ms (one transaction: the record, its record-book line and its call link). Rendering
+the application PDF and its thumbnail takes about 0.43 s of CPU (PDF about 0.32 s, PNG about 0.11 s), so in 1.11.0
+simultaneous receipts queued behind each other's rendering. `PDF_MODE` moves the rendering off that step:
+
+| `PDF_MODE` | When the PDF is made | Receipt step |
+|---|---|---|
+| `inline` (default) | as the receipt is sealed, as before | waits for the PDF |
+| `lazy` | on the first download of the PDF or its thumbnail (one render per receipt, guarded by a lock) | sealed at once |
+| `background` | by a background job at once (an RQ worker with `BACKGROUND_JOBS=rq`, else a thread); if the job is lost, the first download makes it | sealed at once |
+
+The receipt's links are shown at once in every mode. Render time is measured in `kkr_pdf_render_seconds`. The scale
+stack (`deploy/docker-compose.scale.yml`) uses `lazy`.
+
+## Circuit breakers (v1.12.0)
+
+`app/resilience.py` keeps one breaker per external dependency: the LLM, Sarvam speech-to-text and Sarvam
+text-to-speech. Closed: requests go through. After `CIRCUIT_FAILURES` (default 3) failures in a row (a timeout, a
+connection error, a 5xx or a 429) it opens: for `CIRCUIT_COOLDOWN_SECONDS` (default 30) the dependency is not called
+at all and the fallback runs at once (the rules for extraction, the browser's or Twilio's voice for speech). Then it
+is half-open: one trial request decides whether it closes again. So a provider that hangs costs three timeouts in
+total, not one per call. State is exported as `kkr_circuit_open{dependency}` and skipped calls as
+`kkr_circuit_skips_total{dependency}`; breakers are per process.
+
+## PostgreSQL and Redis outages (v1.12.0)
+
+- **PostgreSQL** restarts or drops the connection: the next statement outside a transaction reopens it
+  (`kkr_db_reconnects_total`). A request that cannot reach the database answers 503 with `Retry-After: 2` (other
+  database errors stay 500, so a bug is never dressed up as "try again"); the call screen and the load tools retry
+  with the same Idempotency-Key. A receipt is one transaction, so an outage mid-save leaves nothing half-written:
+  the call says "sorry, say that again" at the read-back, and the next "yes" saves it, once.
+- **Redis** away: an instance keeps serving the calls it holds and writes them back by itself (a background
+  flusher, every 2 s) as soon as Redis answers. A turn for a call this instance never served answers 503 (not 404),
+  so the client retries instead of losing the call.
+
+## Many instances: what is shared
 
 | State | Where it lives | Shared by instances |
 |---|---|---|
 | Receipts, letters, check-ins, the record book, settings, the SMS outbox | the database (PostgreSQL with `DATABASE_URL`) | yes |
+| Calls in progress, the phone line's call index | Redis with `CALL_STATE=redis` | yes |
 | Wrong-PIN counts, signed-out sessions | Redis with `REDIS_URL` | yes |
 | Background jobs | Redis queue with `BACKGROUND_JOBS=rq` | yes, any worker |
 | Sign-in cookies | stateless HMAC tokens; the key is in `DATA_DIR/session.key` (mount the same key on every instance) | yes |
-| A call in progress (a few minutes of dialogue) | the instance that answered it, with a per-call lock | route by call id |
+| Agent lines `/api/tts` may voice (v1.12.0) | Redis with `CALL_STATE=redis` (2 h), and each instance's memory | yes |
+| Trial-console call tickets (v1.12.0) | HMAC with a key derived from `DATA_DIR/session.key` | yes |
+| Circuit-breaker state, the TTS audio cache, the outbound-dial rate limits, the PDF render lock | each process | no: each process learns and limits on its own |
 
-A call lasts a few minutes and every request for it carries its id (`/api/calls/{cid}/...`, `/phone/...?c=<id>`), so a
-load balancer that routes by that id keeps each call on one instance while new calls spread across all of them.
-Keeping live call state in Redis is the next step on this path, so any instance can answer any turn.
+Receipt files (PDFs, photos, recordings) are written under `DATA_DIR`; instances share them through one volume.

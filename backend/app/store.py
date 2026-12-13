@@ -50,6 +50,7 @@ class Store:
                     seq INTEGER PRIMARY KEY, receipt_id TEXT NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL,
                     at TEXT NOT NULL, digest TEXT NOT NULL, prev TEXT NOT NULL, hash TEXT NOT NULL);
                 CREATE INDEX IF NOT EXISTS chain_receipt ON chain(receipt_id, seq);
+                CREATE TABLE IF NOT EXISTS receipt_calls (call_id TEXT PRIMARY KEY, receipt_id TEXT NOT NULL);
             """)
 
     # ------------------------------------------------------------ requests
@@ -72,8 +73,35 @@ class Store:
             self._insert(rec)
         return rec
 
+    def receipt_for_call(self, call_id: str | None) -> dict | None:
+        """v1.11.0: the receipt a call already made, if any (receipt_calls has one row per call)."""
+        if not call_id:
+            return None
+        row = self.db.execute("SELECT receipt_id FROM receipt_calls WHERE call_id = ?", (call_id,)).fetchone()
+        return self.get_request(row[0]) if row else None
+
     def save_new_receipt(self, rec: dict) -> dict:
-        """A receipt from a call: saved and written in the record book in one step, with its job card photo."""
+        """A receipt from a call: saved and written in the record book in one step, with its job card photo.
+
+        v1.11.0: idempotent per call. A call's second attempt (a retried turn, a replayed webhook, a second instance)
+        gets the first receipt back and writes nothing: no duplicate receipt and no extra line in the record book.
+        The receipt_calls primary key enforces this in the database itself, across instances."""
+        call_id = rec.get("call_id")
+        with self.lock:
+            first = self.receipt_for_call(call_id)
+        if first:
+            return first
+        try:
+            return self._save_new_receipt(rec, call_id)
+        except Exception as e:  # noqa: BLE001 - only a lost race on receipt_calls is expected here
+            if call_id and db.is_unique_violation(e):
+                with self.lock:
+                    first = self.receipt_for_call(call_id)
+                if first:
+                    return first
+            raise
+
+    def _save_new_receipt(self, rec: dict, call_id: str | None) -> dict:
         rec = seal.as_stored(rec)
         rec["seal"] = {"v": seal.VERSION, "salt": secrets.token_hex(16),
                        "transcript_lines": len(rec.get("transcript") or [])}
@@ -85,6 +113,8 @@ class Store:
             if photo:
                 self._append(rec["id"], "file", "jobcard", photo, at)
             self._insert(rec)
+            if call_id:
+                self.db.execute("INSERT INTO receipt_calls(call_id, receipt_id) VALUES (?, ?)", (call_id, rec["id"]))
         return rec
 
     def add_checkin(self, rid: str, checkin: dict, changes: dict | None = None) -> dict | None:
@@ -196,6 +226,7 @@ class Store:
             if not rec:
                 return False
             self.db.execute("DELETE FROM requests WHERE id = ?", (rid,))
+            self.db.execute("DELETE FROM receipt_calls WHERE receipt_id = ?", (rid,))
             self._mark_deleted(rec, by)
         self._remove_files(rec)
         return True
@@ -208,6 +239,8 @@ class Store:
             recs = [r for r in self.list_requests() if r.get("phone") == phone]
             with self.db:
                 self.db.execute("DELETE FROM requests WHERE phone = ?", (phone,))
+                for r in recs:
+                    self.db.execute("DELETE FROM receipt_calls WHERE receipt_id = ?", (r["id"],))
                 self.db.execute("DELETE FROM sms WHERE phone = ?", (phone,))
                 for r in sorted(recs, key=lambda r: r["id"]):
                     self._mark_deleted(r, "worker")
