@@ -43,6 +43,11 @@ LLM_API_KEY = _env("LLM_API_KEY")
 LLM_BASE_URL = _env("LLM_BASE_URL", "https://api.openai.com/v1")
 LLM_MODEL = _env("LLM_MODEL")
 LLM_TIMEOUT_SECONDS = _num("LLM_TIMEOUT_SECONDS", 8)  # the whole LLM answer, retries included (web app)
+LLM_MAX_INFLIGHT = max(1, int(_num("LLM_MAX_INFLIGHT", 4)))  # v1.14.0: LLM requests at once per process; more go to the rules
+# v1.15.0: how long a copy of a call loaded from Redis that is older than what the caller's side has seen answers
+# "try again" (the newest copy is being written back by the instance that served the call while Redis was away),
+# before this copy is used anyway, so a call is never stuck if that instance died first
+STALE_COPY_WAIT_SECONDS = max(0.0, _num("STALE_COPY_WAIT_SECONDS", 10))
 
 # Optional helper PIN. When set, the web app (dashboard, call screen, files, settings) asks for it
 # before showing anything. Left empty (v1.5.0), only this computer and the local network can use it: a visitor

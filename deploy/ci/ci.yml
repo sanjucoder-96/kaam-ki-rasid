@@ -1,0 +1,69 @@
+# GitHub Actions workflow for Kaam Ki Rasid (v1.13.0).
+#
+# NOT ACTIVE YET. GitHub runs workflows only from .github/workflows/, and pushing a file there needs a token with the
+# `workflow` scope. To turn it on:
+#     mkdir -p .github/workflows && cp deploy/ci/ci.yml .github/workflows/ci.yml
+# This file has not run on GitHub. Every command in it was run locally on 13 Dec 2026 (results in
+# docs/ENGINEERING-REPORT.md and docs/TESTING.md).
+name: ci
+on:
+  push:
+  pull_request:
+
+jobs:
+  tests:
+    name: tests (${{ matrix.backend }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [sqlite, postgres, redis-call-state]
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: {POSTGRES_USER: kkr, POSTGRES_PASSWORD: kkr-ci, POSTGRES_DB: kkr}
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U kkr -d kkr" --health-interval 5s --health-timeout 3s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 20
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      PG: postgresql://kkr:kkr-ci@localhost:5432/kkr
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -c constraints.txt -r requirements.txt -r requirements-scale.txt pytest==9.2.0 fakeredis==2.41.0
+      - name: unit, API, dialogue, legal-rule, migration and regression tests
+        run: |
+          case "${{ matrix.backend }}" in
+            sqlite)           KKR_MIGRATION_DATABASE_URL="$PG" python -m pytest -q -rs ;;
+            postgres)         DATABASE_URL="$PG" python -m pytest -q -rs ;;
+            redis-call-state) CALL_STATE=redis REDIS_URL=redis://localhost:6379/1 python -m pytest -q -rs ;;
+          esac
+
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install pip-audit bandit ruff
+      - name: known vulnerabilities in pinned dependencies
+        run: pip-audit -r backend/constraints.txt -r backend/requirements-scale.txt --no-deps --vulnerability-service pypi
+      - name: static security analysis (fails on high severity)
+        run: bandit -r backend/app -lll -q
+      - name: lint gate (syntax errors, undefined names)
+        run: ruff check backend --select E9,F63,F7,F82
+      - name: frontend scripts parse
+        run: for f in frontend/js/*.js; do node --check "$f"; done
+      - name: alert rules valid and unit-tested
+        run: |
+          docker run --rm -v "$PWD/deploy/prometheus:/p:ro" --entrypoint promtool prom/prometheus:v2.55.1 check rules /p/alerts.yml
+          docker run --rm -v "$PWD/deploy/prometheus:/p:ro" -w /p --entrypoint promtool prom/prometheus:v2.55.1 test rules alerts.test.yml
+      - name: compose files valid
+        run: docker compose -f docker-compose.yml -f deploy/docker-compose.scale.yml config -q

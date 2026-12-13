@@ -62,7 +62,7 @@ async def lifespan(_app):
     yield
 
 
-app = FastAPI(title="Kaam Ki Rasid", version="1.12.0", lifespan=lifespan)
+app = FastAPI(title="Kaam Ki Rasid", version="1.15.0", lifespan=lifespan)
 
 # v1.11.0: calls in progress, in this process or in Redis (CALL_STATE=redis), never evicted while talking; plus the
 # phone line's side tables. All three answer like dicts, so the code below reads them as before.
@@ -544,6 +544,8 @@ def _was_spoken(text: str, lang: str) -> bool:
 
 
 def _call_response(call: Call, resp: dict) -> dict:
+    call.seq += 1          # v1.14.0: one more change the call screen has seen (see _check_seq)
+    resp["seq"] = call.seq
     _remember_spoken(resp.get("agent"))
     if resp.get("receipt"):
         rec = store.get_request(resp["receipt"]["id"])
@@ -700,10 +702,12 @@ class Turn(BaseModel):
     event: str | None = Field(None, max_length=40)
     stt_lang: str | None = Field(None, max_length=20)
     stt_prob: float | None = None
+    seq: int | None = Field(None, ge=0)  # v1.14.0: the last "seq" the call screen saw (_check_seq)
 
 
 class Lang(BaseModel):
     lang: str = Field(max_length=10)
+    seq: int | None = Field(None, ge=0)
 
 
 def _checkin_plan(rec: dict, which: str, jump: bool) -> tuple[str, date | None]:
@@ -778,8 +782,8 @@ def start_call(body: StartCall, request: Request,
     metrics.CALLS.inc(channel="web", kind=call.kind, lang=call.lang)
     if call.svc.demo_date:
         resp["demo_date"] = call.svc.demo_date.isoformat()
+    out = _call_response(call, resp)   # v1.15.0: before it is stored, so the stored copy has the seq the screen gets
     _calls.add(call)
-    out = _call_response(call, resp)
     if idempotency_key:
         with _calls_lock:
             _started[idempotency_key] = jsonable_encoder(out)
@@ -797,21 +801,97 @@ def call_turn(cid: str, body: Turn, idempotency_key: str | None = Header(default
         if idempotency_key and call.idem_key == idempotency_key and call.idem_resp is not None:
             metrics.DUPLICATES.inc(kind="turn")
             return call.idem_resp
+        _check_seq(call, body.seq)
+        before = callstate.dump(call, 0)  # v1.13.0: to undo a turn an outage stopped half-way (_undo_turn)
         try:
-            if body.keys:  # the same meanings as on the real phone line (phone.keypad_text)
-                text = phone.keypad_text(call.state, call.pending, body.keys,
-                                         rules.default_state_for(call.lang, store.get_settings()))
-                resp = call.turn(text, event=None if text else "unclear", shown=f"⌨ {body.keys}")
-            else:
-                resp = call.turn(body.transcript, confidence=body.confidence, peak=body.peak, event=body.event,
-                                 stt_lang=body.stt_lang, stt_prob=body.stt_prob)
-        except Exception:  # noqa: BLE001 - a bug on our side must not cut the caller off
-            log.exception("Call %s: turn failed in state %s; asking again", cid, call.state)
-            resp = call.recover()
-        out = _call_response(call, resp)
+            try:
+                if body.keys:  # the same meanings as on the real phone line (phone.keypad_text)
+                    text = phone.keypad_text(call.state, call.pending, body.keys,
+                                             rules.default_state_for(call.lang, store.get_settings()))
+                    resp = call.turn(text, event=None if text else "unclear", shown=f"⌨ {body.keys}")
+                else:
+                    resp = call.turn(body.transcript, confidence=body.confidence, peak=body.peak, event=body.event,
+                                     stt_lang=body.stt_lang, stt_prob=body.stt_prob)
+            except Exception as e:  # noqa: BLE001 - a bug on our side must not cut the caller off
+                if _outage(e):
+                    raise
+                log.exception("Call %s: turn failed in state %s; asking again", cid, call.state)
+                resp = call.recover()
+            out = _call_response(call, resp)
+        except Exception as e:
+            if _outage(e):
+                _undo_turn(call, before)
+            raise
         if idempotency_key:
             call.idem_key, call.idem_resp = idempotency_key, jsonable_encoder(out)
         return out
+
+
+def _check_seq(call: Call, seq: int | None) -> None:
+    """v1.14.0: found by tools/chaos_test.py (redis_outage_3): with Redis away and a call's turns spread over several
+    instances, an instance holding an older copy of the call answered a turn from it, and the call went back a
+    question (9 of 714 calls failed). The call screen sends back the last `seq` it saw; a copy older than that, served
+    while Redis is away, answers 503 "try again" so the retry can reach the instance with the newest copy (or Redis,
+    once it is back). v1.15.0: also, for a few seconds, a copy just loaded from Redis that is older (see _stale_copy)."""
+    if _stale_copy(call.id, seq, call.seq):
+        metrics.CALLS_REFUSED.inc(reason="stale_copy")
+        raise callstate.Busy("This call's latest answer is on another server. Please try again.")
+
+
+_stale_since: dict[str, tuple[int, float]] = {}   # call id -> (the step the caller's side is at, first refused at)
+_stale_mx = threading.Lock()
+
+
+def _stale_copy(cid: str, ahead: int | None, have: int) -> bool:
+    """Is this copy of the call older than the one the caller's side has seen (`ahead` > `have`)?
+    * Served from this instance's own copy while Redis is away (v1.14.0): yes, "try again", so the retry can reach
+      the instance with the newest copy.
+    * v1.15.0, found by tools/chaos_test.py (redis_outage_3, 2 of 711 calls on 1.14.0): just after Redis comes back,
+      an instance loads the copy in Redis while the newest copy is still waiting to be written back by the instance
+      that served the call during the outage (its flusher runs every 2 s). "Try again" for up to
+      STALE_COPY_WAIT_SECONDS; after that this copy answers, so a call whose newest copy died with its instance is
+      never stuck (it is asked a question again instead).
+    * The in-process store is the only copy there is: never."""
+    if ahead is None or ahead <= have:
+        if cid in _stale_since:
+            with _stale_mx:
+                _stale_since.pop(cid, None)
+        return False
+    if _calls.serving_own_copy(cid):
+        return True
+    if not _calls.newer_copy_possible(cid):
+        return False
+    now = time.monotonic()
+    with _stale_mx:
+        mark = _stale_since.get(cid)
+        if mark is None or mark[0] != ahead:
+            if len(_stale_since) >= 10_000:   # bounded: only calls caught in an outage are ever here
+                _stale_since.clear()
+            mark = _stale_since[cid] = (ahead, now)
+    if now - mark[1] < config.STALE_COPY_WAIT_SECONDS:
+        return True
+    with _stale_mx:
+        _stale_since.pop(cid, None)
+    log.warning("Call %s: no newer copy arrived in %.0f s; answering from the shared copy", cid,
+                config.STALE_COPY_WAIT_SECONDS)
+    return False
+
+
+def _outage(e: BaseException) -> bool:
+    """The database or the shared call state is briefly out of reach: not a bug, and not the caller's fault."""
+    return db.is_unavailable(e) or isinstance(e, callstate.Busy)
+
+
+def _undo_turn(call: Call, before: str) -> None:
+    """v1.13.0: a turn stopped half-way by an outage (found by tools/chaos_test.py: during a 10 s PostgreSQL outage
+    some calls were moved on by a turn that then failed, so the caller's repeat answered the next question and the
+    call ended in a call-back). Put every field back as it was before the turn and answer 503 "try again"; the call
+    screen resends the same turn with the same Idempotency-Key, and it runs on the same question."""
+    saved = callstate.parse(before).get("call") or {}
+    for k in callstate.FIELDS:
+        if k in saved:
+            setattr(call, k, saved[k])
+    log.warning("Call %s: turn undone after an outage; the caller is asked to try again", call.id)
 
 
 @app.post("/api/calls/{cid}/language")
@@ -822,6 +902,7 @@ def call_language(cid: str, body: Lang):
     _get_call(cid)
     with _lock_for(cid):
         call = _get_call(cid)
+        _check_seq(call, body.seq)
         resp = call.set_language(body.lang)
         return _call_response(call, resp)
 
@@ -1582,6 +1663,12 @@ def _phone_claim(call: Call, step: int | None) -> tuple[Call, bool]:
                  or (step is not None and step < cur.phone_step))
         if taken:
             return cur, False
+        if step is not None and _stale_copy(cur.id, step, cur.phone_step):
+            # v1.14.0: Twilio is a step ahead of this instance's copy (Redis away, the call's webhooks spread over
+            # instances): hold the line a second and ask again (_phone_hold) rather than answer from an older copy.
+            # v1.15.0: the same just after Redis returns, for up to STALE_COPY_WAIT_SECONDS (see _stale_copy)
+            metrics.CALLS_REFUSED.inc(reason="stale_copy")
+            raise callstate.Busy("This call's latest step is on another server.")
         if step is not None:
             cur.phone_step = step + 1
         cur.idem_key, cur.idem_resp = key, None

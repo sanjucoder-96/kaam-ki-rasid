@@ -97,6 +97,15 @@ than these jobs need, and ARQ is asyncio-only while these functions are synchron
 fallbacks by dependency, background jobs, and 5xx rate. Route labels are templates (`/api/calls/{cid}/turn`), so the
 number of series stays small however many calls run.
 
+Alert rules (v1.13.0, `deploy/prometheus/alerts.yml`, loaded by the scale stack's Prometheus), each with the action
+to take: `KkrDown` (an instance stopped answering), `KkrServerErrors` (5xx above 2% for 5 minutes), `KkrSlowRequests`
+(conversation p95 above 1 s for 10 minutes), `KkrCallsRefused` (503 busy), `KkrDatabaseUnavailable`,
+`KkrDatabaseReconnects`, `KkrRedisUnavailable`, `KkrProviderBreakerOpen`, `KkrProviderFallbacks`,
+`KkrJobsOnThreadFallback` (RQ unreachable) and `KkrNoReceiptsWhileCalling` (calls start, none ends in a receipt).
+They read the app's own counters only, so no alert carries personal data. `promtool check rules` and
+`promtool test rules deploy/prometheus/alerts.test.yml` (unit tests that make five of them fire, and one stay quiet)
+pass.
+
 Counters live in each process. The compose files run one uvicorn process per container, so each scrape is exact;
 with several workers in one container (`uvicorn --workers N`) a scrape answers from whichever worker took it, so
 scale by containers when the numbers matter, and use the soak test's JSON report for whole-system load figures.
@@ -120,7 +129,13 @@ status_url)`. `TELEPHONY_PROVIDER` picks it (`twilio` by default).
 `CALL_STATE=redis` (with `REDIS_URL`) moves every call in progress into Redis (`app/callstate.py`):
 
 - **Shared by instances.** Each call is a JSON document (`kkr:call:<id>`) with a version number. Any instance can
-  answer any turn of any call, so a load balancer needs no sticky routing.
+  answer any turn of any call, so a load balancer needs no sticky routing while Redis is up. While Redis is away,
+  each instance serves the calls it holds from its own copy; every answer carries a change counter (`seq`, v1.14.0)
+  that the call screen sends back, and an instance whose copy is older answers 503 "try again"
+  (`kkr_calls_refused_total{reason="stale_copy"}`) rather than answer from it; just after Redis returns, so does a
+  copy loaded from Redis while the newest is still being written back (v1.15.0, up to `STALE_COPY_WAIT_SECONDS`,
+  then it answers anyway so no call is stuck). Sticky routing by call id still
+  shortens such outages (measured with three instances and Redis paused 10 s: 712 of 712 calls completed on 1.15.0).
 - **One turn at a time, fleet-wide.** A per-call distributed lock (`SET NX PX` with a random token, released only by
   its owner, freeing itself after 30 s if its holder died) serialises the turns of one call across instances, while
   different calls never wait on each other.

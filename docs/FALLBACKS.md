@@ -42,10 +42,18 @@ kept only if the caller actually said a duration (`durations_in`), never the day
 * **Circuit breakers** (v1.12.0, `app/resilience.py`): after 3 failures in a row the LLM, Sarvam speech-to-text or
   Sarvam text-to-speech is skipped for 30 s and its fallback runs at once (rules; the browser's or Twilio's voice),
   then one trial request decides. A provider that hangs costs three timeouts in total, not one per call.
+* **LLM bulkhead** (v1.14.0, `LLM_MAX_INFLIGHT`, default 4 per process): a turn that finds every LLM slot taken goes
+  to the rules at once (`kkr_fallbacks_total{dependency="llm",reason="busy"}`), so while the LLM hangs only the
+  requests already in flight wait out their limit. Measured (`llm_outage`): turns over 4 s went from 29 of 217 to
+  6 of 233.
 * **Database out of reach** (v1.12.0): PostgreSQL restarting or SQLite locked answers 503 + `Retry-After`; the
   connection is reopened before the next statement. A receipt is one transaction: never half-saved.
 * **Redis out of reach**: calls this instance holds carry on and are written back when Redis returns; a call held
-  elsewhere answers 503 (retry), never 404.
+  elsewhere answers 503 (retry), never 404. With several instances, an instance whose own copy is older than the
+  call screen's last answer (`seq`, v1.14.0) answers 503 too, so the retry reaches the newest copy; a phone webhook a
+  step ahead of the copy is held a second and asked again. Just after Redis returns (v1.15.0), a copy loaded from
+  Redis that is older than the caller's side says "try again" too, for up to `STALE_COPY_WAIT_SECONDS` (10 s) while
+  the newest copy is written back; then it answers anyway, so no call is ever stuck.
 * **The same request twice** (a lost answer retried, Twilio retrying a webhook): web turns and call starts by
   `Idempotency-Key`, phone webhooks by the step in their signed address; the first answer is returned again and
   nothing runs twice. At most one receipt per call, enforced by the database.

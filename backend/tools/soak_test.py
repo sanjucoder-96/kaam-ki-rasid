@@ -264,8 +264,13 @@ async def one_call(client, st: Stage, n: int, args) -> None:
     try:
         r = await post(client, st, "start call", "/api/calls", {"lang": "hi", "caller_id": f"+91 9{n:09d}"},
                        args.retries)
-        cid = r["call_id"]
-        turn = lambda step, text: post(client, st, step, f"/api/calls/{cid}/turn", {"transcript": text}, args.retries)
+        cid, seq = r["call_id"], [r.get("seq")]
+
+        async def turn(step, text):  # sends back the last "seq", as the call screen does (v1.14.0)
+            body = {"transcript": text} if seq[0] is None else {"transcript": text, "seq": seq[0]}
+            out = await post(client, st, step, f"/api/calls/{cid}/turn", body, args.retries)
+            seq[0] = out.get("seq", seq[0])
+            return out
         await think()
         if (await turn("consent", "हाँ")).get("state") != "REQUEST":
             raise Failed("consent: not taken")
@@ -334,7 +339,8 @@ def run_stage_procs(base: str, st: Stage, duration: float, ramp: float, args, st
     for i, k in enumerate(share):
         if not k:
             continue
-        raw = tempfile.mktemp(prefix="kkr-soak-raw-", suffix=".json")
+        fd, raw = tempfile.mkstemp(prefix="kkr-soak-raw-", suffix=".json")  # created here, so no name race
+        os.close(fd)
         cmd = [sys.executable, str(Path(__file__).resolve()), "--base-url", base, "--stages", f"{k}:{duration}",
                "--ramp", str(ramp), "--think-min", str(args.think_min), "--think-max", str(args.think_max),
                "--pdf-sample", str(args.pdf_sample), "--retries", str(args.retries), "--timeout", str(args.timeout),
@@ -343,7 +349,10 @@ def run_stage_procs(base: str, st: Stage, duration: float, ramp: float, args, st
     t0s, t1s = [], []
     for proc, raw in jobs:
         proc.wait()
-        d = json.loads(Path(raw).read_text())
+        text = Path(raw).read_text()
+        if not text:
+            raise RuntimeError(f"a load-generator process exited with code {proc.returncode} and wrote no report")
+        d = json.loads(text)
         Path(raw).unlink(missing_ok=True)
         for k, v in d["lat"].items():
             st.lat[k].extend(v)

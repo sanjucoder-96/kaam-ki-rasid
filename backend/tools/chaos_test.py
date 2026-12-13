@@ -17,6 +17,8 @@ database afterwards. Scenarios:
   redis_outage_1      Redis paused 10 s mid-load (docker pause), one app process
   redis_outage_3      the same with three app processes
   postgres_outage     PostgreSQL stopped 10 s mid-load, then started again
+  db_connections_exhausted  another client holds every PostgreSQL connection slot for 10 s and the app's own
+                      connections are cut, so each instance must reconnect into a full server
   duplicate_webhooks  every Twilio webhook of 40 phone calls sent twice at the same moment, signed like Twilio
   llm_outage          the LLM hangs, then answers 429, then recovers (the details turn of every call asks it)
   sarvam_outage       Sarvam text-to-speech hangs, then recovers
@@ -106,7 +108,17 @@ class Server:
                 self.proc.wait()
 
     def worker_pids(self) -> list[int]:
-        return soak._children(self.proc.pid) if self.proc else []
+        """uvicorn's worker processes only: its supervisor also runs multiprocessing's resource tracker as a child,
+        which is not a worker (killing it tests nothing, and counting it overstates the workers alive)."""
+        out = []
+        for pid in soak._children(self.proc.pid) if self.proc else []:
+            try:
+                cmd = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ")
+            except OSError:
+                continue
+            if b"spawn_main" in cmd:
+                out.append(pid)
+        return out
 
     def metrics(self) -> dict:
         """kkr_* samples from /metrics (one process answers: exact only with one worker)."""
@@ -229,13 +241,15 @@ async def caller(client, st: Run, n: int, args, lose: float = 0.0) -> None:
     try:
         r = await send(client, st, "start call", "/api/calls", {"lang": "hi", "caller_id": f"+91 9{n:09d}"}, args,
                        lose)
-        cid, state = r["call_id"], r.get("state")
+        cid, state, seq = r["call_id"], r.get("state"), r.get("seq")
 
         async def step(name, text, ok):
-            nonlocal state, reasked
+            nonlocal state, reasked, seq
             for _ in range(4):
                 t = time.perf_counter()
-                out = await send(client, st, name, f"/api/calls/{cid}/turn", {"transcript": text}, args, lose)
+                body = {"transcript": text} if seq is None else {"transcript": text, "seq": seq}  # as the call screen
+                out = await send(client, st, name, f"/api/calls/{cid}/turn", body, args, lose)
+                seq = out.get("seq", seq)
                 if name == "details":
                     st.details_ms.append((time.monotonic() - st.t0, (time.perf_counter() - t) * 1000))
                 if ok(out):
@@ -492,6 +506,76 @@ def sc_postgres_outage(args):
     r = result_of(st, srv, {"workers": srv.workers, "outage_s": args.fault_for, "pg_stop": marks.get("stop"),
                             "pg_start": marks.get("start")}, heal_at=marks.get("heal"), fault_at=marks.get("fault"))
     return r, integrity_assertions("postgres_outage", r)
+
+
+def sc_db_connections_exhausted(args):
+    """Database connection exhaustion: for fault-for seconds another client takes every connection slot PostgreSQL
+    has, and the app's own connections are cut, so every instance must reconnect into a full server. Callers must
+    get 503 "try again" (never a 500, never a half-saved receipt) and the app must reconnect by itself once slots
+    free up. Each app instance holds one connection (store.py's lock serialises it), so a full server only bites on
+    a reconnect: cutting the app's connections is what makes the exhaustion reach it."""
+    if not args.database_url:
+        return {"skipped": "needs --database-url (PostgreSQL)"}, []
+    import psycopg
+
+    srv = Server(args, workers=3 if args.redis else 1, redis=True)
+    srv.start()
+    marks: dict = {"slots_taken": 0, "app_connections_cut": 0}
+    hogs: list = []
+
+    def fill() -> None:
+        while len(hogs) < 1000:                       # every free slot, superuser-reserved ones included
+            try:
+                hogs.append(psycopg.connect(args.database_url, autocommit=True, connect_timeout=3))
+            except psycopg.OperationalError:
+                break
+        marks["slots_taken"] = max(marks["slots_taken"], len(hogs))
+
+    def take_and_cut() -> None:
+        fill()
+        if hogs:
+            mine = [h.info.backend_pid for h in hogs]
+            rows = hogs[0].execute(
+                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE backend_type = 'client backend' "
+                "AND datname = current_database() AND pid <> ALL(%s)", (mine,)).fetchall()
+            marks["app_connections_cut"] += len(rows)
+            fill()                                    # take the slots the cut freed before the app gets them back
+
+    def release() -> None:
+        while hogs:
+            try:
+                hogs.pop().close()
+            except Exception:  # noqa: BLE001
+                pass
+
+    async def fault(st):
+        await asyncio.sleep(args.fault_at)
+        marks["fault"] = time.monotonic() - st.t0
+        end = time.monotonic() + args.fault_for
+        while time.monotonic() < end:                 # keep the server full: a slot the app frees is taken again
+            await asyncio.to_thread(take_and_cut)
+            await asyncio.sleep(0.2)
+        await asyncio.to_thread(release)
+        marks["heal"] = time.monotonic() - st.t0
+
+    try:
+        st = run_load(srv, "db_connections_exhausted", args, fault=fault)
+        m = srv.metrics() if srv.workers == 1 else {}
+    finally:
+        release()
+        srv.stop()
+    r = result_of(st, srv, {"workers": srv.workers, "exhausted_s": args.fault_for,
+                            "slots_taken_by_the_test": marks["slots_taken"],
+                            "app_connections_cut": marks["app_connections_cut"]},
+                  heal_at=marks.get("heal"), fault_at=marks.get("fault"))
+    if m:
+        r["metrics_after"] = {k: v for k, v in m.items() if "reconnect" in k or "database" in k}
+    bad = {k: v for k, v in r["http_errors"].items() if k.startswith("5") and k != "503"}
+    ok = [{"name": "db_connections_exhausted: a full database answers 503 'try again', never 500",
+           "ok": not bad, "value": bad or 0},
+          {"name": "db_connections_exhausted: the app reconnected by itself (no errors 15 s after the slots came back)",
+           "ok": r.get("seconds_from_heal_to_last_error", 0) <= 15, "value": r.get("seconds_from_heal_to_last_error")}]
+    return r, ok + integrity_assertions("db_connections_exhausted", r)
 
 
 def sc_duplicate_webhooks(args):

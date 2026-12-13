@@ -1,0 +1,77 @@
+# Unit tests for alerts.yml (v1.13.0):  promtool test rules deploy/prometheus/alerts.test.yml
+rule_files:
+  - alerts.yml
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'up{job="kaam-ki-rasid", instance="app:8000"}'
+        values: '1 1 0 0 0 0'
+      - series: 'kkr_circuit_open{dependency="llm"}'
+        values: '0 1 1 1 1 1'
+      - series: 'kkr_calls_refused_total{reason="table_full"}'
+        values: '0 0 0 5 10 10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: KkrDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: kaam-ki-rasid, instance: "app:8000"}
+            exp_annotations:
+              summary: "An app instance stopped answering /metrics"
+              action: "Check the container (docker compose ps, logs app). Calls in Redis carry on on the other instances."
+      - eval_time: 5m
+        alertname: KkrProviderBreakerOpen
+        exp_alerts:
+          - exp_labels: {severity: warning, dependency: llm}
+            exp_annotations:
+              summary: "llm breaker open: calls are using the fallback (rules extractor or browser voice)"
+              action: "Check the provider's status page, API key and quota (HTTP 429 counts as a failure)."
+      - eval_time: 5m
+        alertname: KkrCallsRefused
+        exp_alerts:
+          - exp_labels: {severity: warning, reason: table_full}
+            exp_annotations:
+              summary: "New calls or turns refused with 503 (table_full)"
+              action: "table_full: raise MAX_LIVE_CALLS or add an instance. lock_timeout: one call's turn is stuck; read the logs. stale_copy: Redis is away and a call's turns reach several instances; restore Redis."
+
+  # 9% of requests answered 503 for ten minutes: fires. 1% (below): does not.
+  - interval: 1m
+    input_series:
+      - series: 'kkr_http_requests_total{method="POST", route="/api/calls/{cid}/turn", status="200"}'
+        values: '0+100x15'
+      - series: 'kkr_http_requests_total{method="POST", route="/api/calls/{cid}/turn", status="503"}'
+        values: '0+10x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: KkrServerErrors
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: "More than 2% of requests answered 5xx for 5 minutes"
+              action: "503s mean busy, database or Redis away (see the fallback alerts); 500s are bugs: read the app logs."
+  - interval: 1m
+    input_series:
+      - series: 'kkr_http_requests_total{method="POST", route="/api/calls/{cid}/turn", status="200"}'
+        values: '0+100x15'
+      - series: 'kkr_http_requests_total{method="POST", route="/api/calls/{cid}/turn", status="500"}'
+        values: '0+1x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: KkrServerErrors
+        exp_alerts: []
+
+  # Calls keep starting and none ends in a receipt for 30 minutes: fires.
+  - interval: 1m
+    input_series:
+      - series: 'kkr_calls_started_total{channel="web", kind="request", lang="hi"}'
+        values: '0+2x40'
+      - series: 'kkr_receipts_total{channel="web", lang="hi"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: KkrNoReceiptsWhileCalling
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "More than 20 calls started in 30 minutes and none ended in a receipt"
+              action: "Make a test call to the read-back; check extraction and the database."

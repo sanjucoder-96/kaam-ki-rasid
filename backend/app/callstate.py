@@ -208,6 +208,16 @@ class MemoryCalls:
         with self._mx:
             return self._locks.setdefault(cid, threading.Lock())
 
+    def serving_own_copy(self, cid: str) -> bool:
+        """v1.14.0: True while this instance answers a call from its own copy because the shared store is away
+        (never for the in-process store, which is the only copy there is)."""
+        return False
+
+    def newer_copy_possible(self, cid: str) -> bool:
+        """v1.15.0: can another instance hold a newer copy of this call than the one just loaded? Never for the
+        in-process store, which is the only copy there is."""
+        return False
+
     @contextmanager
     def lock(self, cid: str):
         """One request at a time per call; whatever the request changed is saved before the lock is released."""
@@ -230,6 +240,7 @@ class RedisCalls(MemoryCalls):
         self.r, self.p, self.make_services = client, prefix, make_services
         self._ver: dict[str, int] = {}
         self._dirty: set[str] = set()
+        self._own: set[str] = set()   # v1.14.0: calls last served from this instance's copy while Redis was away
 
     def _key(self, cid: str) -> str:
         return f"{self.p}{cid}"
@@ -250,7 +261,9 @@ class RedisCalls(MemoryCalls):
                 # v1.12.0: a call this instance has never served, while the shared store is away: "try again in a
                 # moment" (HTTP 503 + Retry-After), never "no such call" (404), which would end it for good
                 raise Busy("Call state is briefly unavailable. Please try again.") from e
+            self._own.add(cid)
             return local
+        self._own.discard(cid)
         if raw is None:
             local = super().get(cid)
             if local is not None and not local.ended:
@@ -284,6 +297,13 @@ class RedisCalls(MemoryCalls):
 
     def __len__(self) -> int:  # calls this instance is serving (the gauge says "in this process")
         return super().__len__()
+
+    def serving_own_copy(self, cid: str) -> bool:
+        return cid in self._own
+
+    def newer_copy_possible(self, cid: str) -> bool:
+        # an instance that served the call while Redis was away writes its copy back within a flusher tick
+        return True
 
     def __contains__(self, cid) -> bool:
         try:
@@ -364,6 +384,7 @@ class RedisCalls(MemoryCalls):
         super()._forget(cid)
         self._ver.pop(cid, None)
         self._dirty.discard(cid)
+        self._own.discard(cid)
 
     def flush_dirty(self) -> int:
         """Write back calls saved while Redis was away. Returns how many were written."""

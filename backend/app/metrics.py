@@ -169,7 +169,7 @@ FALLBACKS = Counter("kkr_fallbacks_total", "A provider was slow or failed and th
                     ("dependency", "reason"))
 JOBS = Counter("kkr_background_jobs_total", "Background jobs submitted, by job and where they ran (rq, thread).",
                ("job", "ran_on"))
-CALLS_REFUSED = Counter("kkr_calls_refused_total", "New calls or turns refused with 503 (table_full, lock_timeout).",
+CALLS_REFUSED = Counter("kkr_calls_refused_total", "New calls or turns refused with 503 (table_full, lock_timeout, stale_copy).",
                         ("reason",))
 CALLS_EXPIRED = Counter("kkr_calls_expired_total", "Ended or abandoned calls removed from live state after their TTL.")
 CALL_LOADS = Counter("kkr_call_state_loads_total", "Calls loaded from Redis (another instance or a restart changed them).")

@@ -6,7 +6,7 @@
 cd backend
 python -m venv .venv && . .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt pytest
-python -m pytest -q                                  # 1,066 tests (2 skip without PostgreSQL), about 2 minutes, no keys or network
+python -m pytest -q                                  # 1,079 tests (2 skip without PostgreSQL), about 2 minutes, no keys or network
 DATABASE_URL=postgresql://user:pass@host/db python -m pytest -q   # the same suite on PostgreSQL (v1.10.0)
 ```
 
@@ -51,6 +51,24 @@ fallbacks in [FALLBACKS.md](FALLBACKS.md) are tested.
   the book (the labelled SAMPLE receipts, unsealed by design, are reported apart). With
   `KKR_MIGRATION_DATABASE_URL=postgresql://...` it also moves a backup between SQLite and PostgreSQL (the direction
   opposite to the suite's own database); on 13 Dec 2026 that ran SQLite → PostgreSQL 16.2.
+
+### An older copy of a call, and the LLM bulkhead (v1.14.0)
+
+* `test_stale_copy_v1140.py` (8): every answer carries a growing `seq`; while Redis is away, the instance holding an
+  older copy answers a newer call screen 503 "try again"; just after Redis returns, a copy loaded from Redis that is
+  older says "try again" until the newest copy is written back, and after `STALE_COPY_WAIT_SECONDS` answers anyway
+  (v1.15.0; both fail on 1.14.0); a new call stored in Redis carries the `seq` its screen got, so another
+  instance answers its first turn at once (v1.15.0); the in-process store serves a `seq` ahead at once, and a turn without `seq` works as before; a Twilio webhook a step ahead of an older copy
+  holds the line instead of answering. The web and phone tests fail with the guards taken out.
+* `test_bulkhead_v1140.py` (2): with every LLM slot taken by a waiting request, the next turn is answered by the
+  rules at once; a slot comes back even when its request fails.
+
+### Outages mid-turn (v1.13.0)
+
+- `test_outage_turn_v1130.py`: the database out of reach in the middle of the receipt turn answers 503 with
+  `Retry-After`, leaves the call exactly as it was (state, answers, transcript) and the record book untouched, and the
+  retry with the same Idempotency-Key seals exactly one receipt; an outage early in a turn is "try again", not "say
+  again"; a bug (not an outage) is still "say again" without ending the call. The first two fail on 1.12.0.
 
 ### Load and failure tools (v1.12.0)
 
@@ -106,6 +124,12 @@ fell inside the sample Bihar pause (15 Dec to 5 Jan).
   record-book audit ([PRODUCTION-READINESS.md](PRODUCTION-READINESS.md#measured-load-test)).
 * `python tools/phone_sim.py`: a whole signed phone call against a running server, no Twilio account needed.
 * `python tools/twilio_check.py`: checks a live Twilio set-up (webhook URL, signature, trial status).
+* `promtool check rules deploy/prometheus/alerts.yml` and `promtool test rules deploy/prometheus/alerts.test.yml`:
+  the alert rules parse, and five of them fire (and one stays quiet) on synthetic series (v1.13.0).
+* Security scans (v1.13.0): `pip-audit -r constraints.txt -r requirements-scale.txt --no-deps --vulnerability-service
+  pypi` and `bandit -r app -lll`; lint gate `ruff check . --select E9,F63,F7,F82`. Results in
+  [ENGINEERING-REPORT.md](ENGINEERING-REPORT.md#security).
+* `deploy/ci/ci.yml`: all of the above as a GitHub Actions workflow (not active until copied to `.github/workflows/`).
 
 ## Not covered by automated tests
 

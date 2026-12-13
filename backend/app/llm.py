@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from datetime import date
@@ -44,7 +45,11 @@ Never return job-card identifiers. Never guess missing or ambiguous details; use
 WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 # v1.5.0: the LLM answers within a hard time limit (the whole answer, retries included). A late answer is
 # dropped and the rules carry on; its request finishes in the background on one of these threads.
-_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="kkr-llm")
+_pool = ThreadPoolExecutor(max_workers=config.LLM_MAX_INFLIGHT, thread_name_prefix="kkr-llm")
+# v1.14.0: a bulkhead. Found by tools/chaos_test.py (llm_outage): while the LLM hung, turns queued behind the hanging
+# requests and each waited out the whole timeout until the breaker had counted 3 failures. Now a turn that finds every
+# slot taken goes to the rules at once; a slot is freed when its request ends (the HTTP timeout bounds that).
+_slots = threading.BoundedSemaphore(config.LLM_MAX_INFLIGHT)
 
 
 def _first_json(text: str) -> dict | None:
@@ -89,7 +94,15 @@ def extract(text: str, target: str | None, today: date, lang: str, timeout: floa
     if not resilience.LLM.allow():  # v1.12.0: the LLM failed again and again: rules at once, no timeout to sit out
         metrics.FALLBACKS.inc(dependency="llm", reason="circuit_open")
         return None
-    job = _pool.submit(_extract, provider, text, target, today, seconds)
+    if not _slots.acquire(blocking=False):
+        metrics.FALLBACKS.inc(dependency="llm", reason="busy")
+        return None
+    try:
+        job = _pool.submit(_extract, provider, text, target, today, seconds)
+    except Exception:  # noqa: BLE001 - e.g. the pool is shutting down: the rules answer
+        _slots.release()
+        return None
+    job.add_done_callback(lambda _done: _slots.release())
     try:
         out = job.result(timeout=seconds)
     except FutureTimeout:

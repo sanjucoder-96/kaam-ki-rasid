@@ -1,5 +1,79 @@
 # Changes for the final round
 
+## Version 1.15.0 (13 Dec 2026): the last failure-test finding fixed: an older copy just after Redis returns
+
+On top of 1.14.0. 1,079 tests on Python 3.12: 1,078 pass with SQLite and 1,078 with PostgreSQL 16 (one
+database-specific test skips in each run), and 1,077 with every live call in Redis 7 (two skip).
+
+- **Cause of the last failed calls in `redis_outage_3` found and fixed.** Just after Redis came back, an instance
+  loaded the copy of a call in Redis while the newest copy was still waiting to be written back by the instance that
+  had served the call during the outage (its flusher runs every 2 s); the older copy answered and the consent
+  question came back. Now a copy loaded from Redis that is older than what the caller's side has seen (`seq` on the
+  web, the step on the phone) answers 503 "try again" for up to `STALE_COPY_WAIT_SECONDS` (default 10); after that it
+  answers anyway, so a call whose newest copy died with its instance is never stuck (it is asked a question again).
+  The in-process store (one instance, no Redis) is never refused. Two new tests reproduce the race and fail on
+  1.14.0.
+- **Found on the way: a new call was stored one change behind its screen.** The start response's `seq` was counted
+  after the call was written to Redis, so another instance loaded a copy one behind. Harmless on 1.14.0, but the first
+  build of the fix above then said "try again" to first turns that reached another instance: its `redis_outage_3`
+  re-run failed 14 calls (503 until the caller gave up) and was not shipped. The call is now stored after the count;
+  a test covers it (fails without the change). `redis_outage_3` on this code: 712 of 712 calls completed, none failed (98 turns answered 503 during the 10 s outage, none after it).
+- **Full failure-injection pass on this code** (all 11 scenarios, same settings as before): 54 of 54 assertions passed across 11 scenarios; in every scenario every completed call's receipt was present once and exact and the record book verified. The same full pass on 1.14.0 (2026-12-13 10:55 UTC): 54 of 54 assertions, with 2 of 716 calls failed in `redis_outage_3` (the race fixed here). Results:
+  [docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md#full-pass-on-1150).
+
+## Version 1.14.0 (13 Dec 2026): two failure-test findings fixed: an older copy of a call never answers, a hanging LLM no longer queues turns
+
+On top of 1.13.0. 1,076 tests on Python 3.12: 1,075 pass with SQLite and 1,075 with PostgreSQL 16 (one
+database-specific test skips in each run), and 1,074 with every live call in Redis 7 (two skip).
+
+- **An older copy of a call no longer answers** (found by the `redis_outage_3` failure test: 16 of 718 calls failed
+  on 1.13.0). With Redis away and a call's turns spread over several app processes, a process holding an older copy
+  of the call answered from it and the call went back a question. Every answer now carries `seq`, the number of
+  changes the call has seen; the call screen sends back the last one, and a process serving its own copy while Redis
+  is away answers a newer screen 503 "try again" (`kkr_calls_refused_total{reason="stale_copy"}`), so the retry
+  reaches the newest copy. On the phone, a Twilio webhook a step ahead of the copy is held a second and asked
+  again. With Redis up, or with one process, nothing changes. Re-run on this code: 709 of 711 calls completed, 88
+  turns answered 503 during the 10 s outage and none after; 2 calls still failed (their details answer met the
+  consent question; cause not yet pinned down). Receipts exact, record book verifying.
+- **LLM bulkhead** (found by `llm_outage`: 29 of 217 details turns took over 4 s on 1.13.0). While the LLM hung,
+  turns queued behind the hanging requests and each waited out the 8 s limit until the breaker had counted 3
+  failures. Now at most `LLM_MAX_INFLIGHT` (default 4) LLM requests run at once per process; a turn that finds them
+  all busy goes straight to the rules (`kkr_fallbacks_total{dependency="llm",reason="busy"}`). Re-run: 6 of 233
+  details turns over 4 s (the requests already in flight when it hung); median turn while it hung 6.6 ms (was
+  8,007 ms).
+- Tests: `test_stale_copy_v1140.py` (5) and `test_bulkhead_v1140.py` (2); the stale-copy web and phone tests fail
+  without their guards. The soak and failure tools send back `seq` as the call screen does. The other nine failure
+  scenarios were not re-run on this code.
+
+## Version 1.13.0 (13 Dec 2026): failure injection, a turn an outage cuts short is undone, alerts, scans, engineering report
+
+On top of 1.12.0. 1,069 tests on Python 3.12: 1,068 pass with SQLite and 1,068 with PostgreSQL 16 (one
+database-specific test skips in each run), and 1,067 with every live call in Redis 7 (two skip). The whole story,
+with every number measured and every gap named, is in [docs/ENGINEERING-REPORT.md](docs/ENGINEERING-REPORT.md).
+
+- **Failure injection, 11 scenarios** (`backend/tools/chaos_test.py`, JSON report): lost responses, worker killed,
+  app restart (memory and Redis), Redis outage (one and three processes), PostgreSQL outage, database connections
+  exhausted (new), duplicate Twilio webhooks, LLM hang and 429, Sarvam hang. Second pass on this code: 54 of 54 assertions, every receipt exact in every scenario. Results:
+  [docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md#failure-injection-v1130).
+- **Bug found by failure injection and fixed**: during a 10 s PostgreSQL outage, a turn could move the call on and
+  then fail on the database; the app answered "sorry, say that again", the caller's repeat answered the next
+  question, and 45 of 726 calls ended in "we will call you back". Now a turn stopped by an outage (database or shared
+  call state) is undone field by field and answered 503 "try again"; the call screen resends it with the same
+  Idempotency-Key and it runs on the same question. A bug, as opposed to an outage, still gets "say that again".
+  Three tests (`test_outage_turn_v1130.py`); they fail on 1.12.0.
+- **Alert rules** (`deploy/prometheus/alerts.yml`, loaded by the scale stack): instance down, 5xx above 2%, slow
+  turns, calls refused, database unreachable, database reconnects, Redis unreachable, provider breaker open, provider
+  fallbacks, jobs on the thread fallback, calls without receipts. Each says what to do. `promtool check rules` and
+  `promtool test rules deploy/prometheus/alerts.test.yml` pass.
+- **Security scans**: `pip-audit` finds no known vulnerabilities in any pinned dependency; `bandit` finds no
+  high-severity issue in `backend/app` (the one medium is reviewed in the report). The load tool's temporary files
+  now use `mkstemp`.
+- **CI workflow** in `deploy/ci/ci.yml`: the suite on SQLite, PostgreSQL and Redis, the scans, a lint gate, the alert
+  tests and the compose check. Not active until copied to `.github/workflows/` (that push needs a token with the
+  `workflow` scope); every command in it was run locally.
+- Chaos tool: the worker-kill scenario counts only uvicorn workers (it counted multiprocessing's resource tracker as a
+  fourth, failing its own check); the new exhaustion scenario retakes freed slots before the app can.
+
 ## Version 1.12.0 (13 Dec 2026): sustained load, breakers, duplicate webhooks, outages answer "try again"
 
 On top of 1.11.0. 1,066 tests on Python 3.12: 1,065 pass with SQLite and 1,065 with PostgreSQL 16 (one

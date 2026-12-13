@@ -1,0 +1,92 @@
+# Alert rules for Kaam Ki Rasid (v1.13.0). Loaded by deploy/prometheus/prometheus.yml (rule_files).
+# Every rule reads only the app's own counters and gauges, whose labels hold route templates, dependency names,
+# channels and languages: never a phone number, a name, a job card or a call id.
+# Checked with: promtool check rules deploy/prometheus/alerts.yml   (and promtool test rules alerts.test.yml)
+groups:
+  - name: kaam-ki-rasid
+    rules:
+      - alert: KkrDown
+        expr: up{job="kaam-ki-rasid"} == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "An app instance stopped answering /metrics"
+          action: "Check the container (docker compose ps, logs app). Calls in Redis carry on on the other instances."
+
+      - alert: KkrServerErrors
+        expr: |
+          sum(rate(kkr_http_requests_total{status=~"5.."}[5m]))
+            / clamp_min(sum(rate(kkr_http_requests_total[5m])), 0.001) > 0.02
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "More than 2% of requests answered 5xx for 5 minutes"
+          action: "503s mean busy, database or Redis away (see the fallback alerts); 500s are bugs: read the app logs."
+
+      - alert: KkrSlowRequests
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(kkr_http_request_duration_seconds_bucket{route!~".*/files/.*|/phone/audio/.*|/api/(tts|stt)"}[5m]))) > 1
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Conversation turns p95 above 1 s for 10 minutes"
+          action: "Check CPU per instance and kkr_pdf_render_seconds; add an instance or set PDF_MODE=lazy."
+
+      - alert: KkrCallsRefused
+        expr: sum by (reason) (increase(kkr_calls_refused_total[5m])) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "New calls or turns refused with 503 ({{ $labels.reason }})"
+          action: "table_full: raise MAX_LIVE_CALLS or add an instance. lock_timeout: one call's turn is stuck; read the logs. stale_copy: Redis is away and a call's turns reach several instances; restore Redis."
+
+      - alert: KkrDatabaseUnavailable
+        expr: sum(increase(kkr_fallbacks_total{dependency="database"}[5m])) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: "The record book (database) was unreachable; callers were asked to try again"
+          action: "Check PostgreSQL (pg_isready, disk, connections). Nothing is half-saved: a failed receipt is retried by the caller."
+
+      - alert: KkrDatabaseReconnects
+        expr: sum(increase(kkr_db_reconnects_total[10m])) > 5
+        labels: {severity: warning}
+        annotations:
+          summary: "PostgreSQL connections dropped and re-opened more than 5 times in 10 minutes"
+          action: "Check the database server and the network between the app and it."
+
+      - alert: KkrRedisUnavailable
+        expr: sum by (reason) (increase(kkr_fallbacks_total{dependency="redis"}[5m])) > 0
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "Redis unreachable ({{ $labels.reason }}); instances are running on their own copies"
+          action: "Restore Redis. Calls saved while it was away are written back by the flusher when it returns."
+
+      - alert: KkrProviderBreakerOpen
+        expr: max by (dependency) (kkr_circuit_open) == 1
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.dependency }} breaker open: calls are using the fallback (rules extractor or browser voice)"
+          action: "Check the provider's status page, API key and quota (HTTP 429 counts as a failure)."
+
+      - alert: KkrProviderFallbacks
+        expr: sum by (dependency) (rate(kkr_fallbacks_total{dependency=~"llm|sarvam_stt|sarvam_tts"}[10m])) > 0.05
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.dependency }} falling back more than 3 times a minute for 10 minutes"
+          action: "Calls still complete on the fallback; check provider latency (LLM_TIMEOUT_SECONDS) and errors."
+
+      - alert: KkrJobsOnThreadFallback
+        expr: sum(increase(kkr_background_jobs_total{ran_on="thread"}[15m])) > 0 and on() (sum(increase(kkr_fallbacks_total{reason="queue_unavailable"}[15m])) > 0)
+        labels: {severity: warning}
+        annotations:
+          summary: "Background jobs ran on the app's own thread because the RQ queue was unreachable"
+          action: "Check Redis and the worker container (docker compose ps worker)."
+
+      - alert: KkrNoReceiptsWhileCalling
+        expr: sum(increase(kkr_calls_started_total[30m])) > 20 and on() sum(increase(kkr_receipts_total[30m])) == 0
+        labels: {severity: warning}
+        annotations:
+          summary: "More than 20 calls started in 30 minutes and none ended in a receipt"
+          action: "Make a test call to the read-back; check extraction and the database."

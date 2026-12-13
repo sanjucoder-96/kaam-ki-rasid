@@ -460,6 +460,7 @@ async function startCall({ kind = 'request', requestId = null, which = null, jum
     return;
   }
   S.callId = resp.call_id;
+  S.seq = typeof resp.seq === 'number' ? resp.seq : null;
   S.kind = kind;
   S.ended = false;
   S.rid = kind === 'checkin' ? requestId : null;
@@ -531,6 +532,7 @@ function interruptAnd(fn) {
 
 async function handle(resp) {
   const gen = ++S.gen;
+  if (typeof resp.seq === 'number') S.seq = resp.seq;  // v1.14.0: sent back with the next turn (see sendTurn)
   S.lang = uiLang(resp.lang);  // the call's language, as the server keeps it (locked unless asked)
   applyCallLang();
   S.keypad = resp.keypad || null;
@@ -705,8 +707,11 @@ async function sendTurn(body) {
   else if (body.event) logLine('caller', body.event === 'no_speech' ? '(silence)' : '(unclear audio)');
   let resp;
   try {
+    // v1.14.0: "seq" is the last change this screen saw. A server holding an older copy of the call (Redis briefly
+    // away, several servers) answers 503 instead of answering from it, and the retry reaches the newest copy.
+    const payload = S.seq == null ? body : { ...body, seq: S.seq };
     resp = await api(`/api/calls/${S.callId}/turn`,
-                     { method: 'POST', body, headers: { 'Idempotency-Key': idempotencyKey() }, retries: 2 });
+                     { method: 'POST', body: payload, headers: { 'Idempotency-Key': idempotencyKey() }, retries: 2 });
   } catch (e) {
     S.busy = false;
     if (e.status === 404) { callLost(); return; }
@@ -749,7 +754,7 @@ async function switchLanguage(next) {
   interruptAnd(async () => {
     S.busy = true;
     try {
-      const resp = await api(`/api/calls/${S.callId}/language`, { method: 'POST', body: { lang: next } });
+      const resp = await api(`/api/calls/${S.callId}/language`, { method: 'POST', body: { lang: next, seq: S.seq } });
       S.busy = false;
       await handle(resp);
     } catch (e) { S.busy = false; if (e.status === 404) callLost(); else toast(e.message, true); }

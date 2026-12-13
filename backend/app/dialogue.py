@@ -203,6 +203,9 @@ class Call:
     idem_resp: dict | None = None     # ... and its answer: a retried request gets this answer again, nothing re-run
     phone_step: int = 0               # v1.12.0: phone webhooks taken so far; each Gather's address carries it (&s=),
     #                                   so a repeated webhook is answered from idem_resp and never advances the call
+    seq: int = 0                      # v1.14.0: changes made through the web API so far; the call screen sends back
+    #                                   the last one it saw, so an instance holding an older copy of the call (Redis
+    #                                   away, turns spread over instances) answers "try again" instead of a stale turn
 
     # ------------------------------------------------------------------ public API
     def start(self) -> dict:
