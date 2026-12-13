@@ -27,6 +27,7 @@ from pathlib import Path
 from . import config
 
 CHAIN_LOCK_KEY = 0x4B4B52  # "KKR": the advisory lock that serialises record-book appends across instances
+SCHEMA_LOCK_KEY = 0x4B4B53  # v1.12.0: serialises schema and table creation when several instances start at once
 
 
 def connect(data_dir: Path):
@@ -106,16 +107,58 @@ class PgConnection:
     """sqlite3-style access to PostgreSQL (psycopg 3). One connection per Store; Store's lock serialises its use."""
 
     def __init__(self, url: str, schema: str):
+        self.url, self.schema = url, schema
+        self._depth = 0          # > 0 inside `with db:` (one transaction)
+        self.reconnects = 0
+        self._connect()
+
+    def _connect(self) -> None:
+        """Open the connection, make sure the schema exists and select it."""
         import psycopg  # only needed when DATABASE_URL is set (pip install -r requirements-scale.txt)
 
-        self.conn = psycopg.connect(url, autocommit=False)
-        self.schema = schema
+        self.conn = psycopg.connect(self.url, autocommit=False, connect_timeout=5)
+        schema = self.schema
         with self.conn.cursor() as cur:
+            # "IF NOT EXISTS" is not safe when several workers start together (two CREATEs can race on the catalog):
+            # the first instance creates, the others wait a moment and find it there.
+            cur.execute("SELECT pg_advisory_xact_lock(%s)", (SCHEMA_LOCK_KEY,))
             cur.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
             cur.execute(f'SET search_path TO "{schema}"')
         self.conn.commit()
 
+    def _dead(self) -> bool:
+        return bool(getattr(self.conn, "closed", False) or getattr(self.conn, "broken", False))
+
+    def _reconnect(self) -> None:
+        """v1.12.0: PostgreSQL restarted or the network dropped: open a new connection (never inside a transaction,
+        where earlier statements would be lost; that transaction fails and its caller's error handling runs)."""
+        try:
+            self.conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+        self._connect()
+        self.reconnects += 1
+        try:
+            from . import metrics
+
+            metrics.DB_RECONNECTS.inc()
+        except Exception:  # noqa: BLE001
+            pass
+
     def execute(self, sql: str, params=()):
+        if self._depth == 0 and self._dead():
+            self._reconnect()
+        try:
+            return self._execute(sql, params)
+        except Exception as e:  # noqa: BLE001
+            import psycopg
+
+            if self._depth == 0 and isinstance(e, psycopg.OperationalError) and self._dead():
+                self._reconnect()           # outside a transaction a statement can simply be sent again
+                return self._execute(sql, params)
+            raise
+
+    def _execute(self, sql: str, params=()):
         from psycopg.pq import TransactionStatus
 
         if self.conn.info.transaction_status == TransactionStatus.INERROR:
@@ -131,6 +174,8 @@ class PgConnection:
         return _Cursor(cur)
 
     def executescript(self, script: str) -> None:
+        """The schema script, under the schema lock (held to the end of the caller's transaction)."""
+        self.conn.execute("SELECT pg_advisory_xact_lock(%s)", (SCHEMA_LOCK_KEY,))
         for stmt in script.split(";"):
             if stmt.strip():
                 self.execute(stmt)
@@ -145,14 +190,47 @@ class PgConnection:
         self.conn.close()
 
     def __enter__(self):
+        if self._depth == 0 and self._dead():
+            self._reconnect()
+        self._depth += 1
         return self
 
     def __exit__(self, exc_type, exc, tb):
+        self._depth = max(0, self._depth - 1)   # like sqlite3: every `with` exit commits or rolls back
         if exc_type is None:
             self.conn.commit()
         else:
-            self.conn.rollback()
+            try:
+                self.conn.rollback()
+            except Exception:  # noqa: BLE001 - the connection itself died: the next statement reconnects
+                pass
         return False
+
+
+def unavailable_errors() -> tuple:
+    """The exception classes that can mean "the database is out of reach right now" (see is_unavailable)."""
+    errs: list = [sqlite3.OperationalError]
+    try:
+        import psycopg
+
+        errs += [psycopg.OperationalError, psycopg.InterfaceError]
+    except ImportError:
+        pass
+    return tuple(errs)
+
+
+def is_unavailable(e: BaseException) -> bool:
+    """v1.12.0: True if `e` means the database cannot be reached right now: PostgreSQL down or restarting, a dropped
+    connection, or SQLite locked by another writer past its timeout. The right answer is "try again shortly"
+    (HTTP 503), not an internal error. Any other error (a bug, a missing table) is not this."""
+    if isinstance(e, sqlite3.OperationalError):
+        m = str(e).lower()
+        return "locked" in m or "busy" in m
+    if (type(e).__module__ or "").startswith("psycopg"):
+        import psycopg
+
+        return isinstance(e, (psycopg.OperationalError, psycopg.InterfaceError))
+    return False
 
 
 def is_unique_violation(e: Exception) -> bool:

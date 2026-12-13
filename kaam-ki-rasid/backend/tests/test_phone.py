@@ -418,7 +418,8 @@ def test_a_hindi_call_by_voice_makes_a_sealed_receipt(line):
     root = p.ring()
     g = root.find("Gather")
     assert g.get("input") == "dtmf speech" and g.get("language") == "hi-IN" and g.get("numDigits") == "1"
-    assert g.get("actionOnEmptyResult") == "true" and g.get("action") == f"{BASE}/phone/turn?c={p.call.id}"
+    # (v1.12.0: &s= is the step the answer belongs to, so a webhook sent twice is answered once)
+    assert g.get("actionOnEmptyResult") == "true" and g.get("action") == f"{BASE}/phone/turn?c={p.call.id}&s=0"
     assert g.find("Say").get("voice") == config.PHONE_VOICE
     assert "रिकॉर्ड" in spoken(root) and "एक" in spoken(root)  # the consent question, then "press 1 for yes"
     assert not line.rest  # nothing is recorded before the caller says yes
@@ -772,7 +773,7 @@ def test_an_odia_call_through_sarvam(sarvam):
     p = Phone(sarvam, 51, frm="+919876500051")
     root = p.ring()
     menu = root.find("Gather")
-    assert menu.get("action") == f"{BASE}/phone/lang?c={p.call.id}" and menu.get("numDigits") == "1"
+    assert menu.get("action") == f"{BASE}/phone/lang?c={p.call.id}&s=0" and menu.get("numDigits") == "1"
     assert menu.find("Say") is not None and menu.find("Play") is not None  # Hindi by Twilio, Odia by Sarvam
     p.post(menu.get("action"), Digits="2")
     assert p.call.lang == "od"
@@ -949,7 +950,7 @@ def test_a_line_with_three_languages_asks_which_one_first(line, monkeypatch):
     monkeypatch.setattr(config, "PHONE_LANGUAGES", ["hi", "te", "kn"])  # no Sarvam here, so no Odia
     p = Phone(line, 81, frm="+919876500081")
     g = p.ring().find("Gather")
-    assert g.get("input") == "dtmf" and g.get("numDigits") == "1" and g.get("action") == f"{BASE}/phone/lang?c={p.call.id}"
+    assert g.get("input") == "dtmf" and g.get("numDigits") == "1" and g.get("action") == f"{BASE}/phone/lang?c={p.call.id}&s=0"
     says = g.findall("Say")
     assert [s.get("language") for s in says] == ["hi-IN", "te-IN", "kn-IN"]
     assert [s.get("voice") for s in says] == [config.PHONE_VOICE, config.PHONE_VOICE_TE, config.PHONE_VOICE_KN]
@@ -958,7 +959,7 @@ def test_a_line_with_three_languages_asks_which_one_first(line, monkeypatch):
     p.press("2")
     assert p.call.lang == "te"
     g = p.root.find("Gather")
-    assert g.get("language") == "te-IN" and g.get("action") == f"{BASE}/phone/turn?c={p.call.id}"
+    assert g.get("language") == "te-IN" and g.get("action") == f"{BASE}/phone/turn?c={p.call.id}&s=1"
     assert {s.get("voice") for s in g.iter("Say")} == {config.PHONE_VOICE_TE}
     assert _scripts(spoken(p.root)) == {"te"}  # the consent question, in Telugu only
     p.say("हाँ")  # a Hindi yes on a Telugu call: understood, and the call stays Telugu
@@ -979,11 +980,11 @@ def test_a_number_set_up_for_one_language_skips_the_menu(line, monkeypatch):
     p = Phone(line, 84)
     p.root = twiml(signed(line, "/phone/voice?lang=kn", p.base(CallStatus="ringing")))
     g = p.root.find("Gather")
-    assert p.call.lang == "kn" and g.get("language") == "kn-IN" and g.get("action") == f"{BASE}/phone/turn?c={p.call.id}"
+    assert p.call.lang == "kn" and g.get("language") == "kn-IN" and g.get("action") == f"{BASE}/phone/turn?c={p.call.id}&s=0"
     assert _scripts(spoken(p.root)) == {"kn"}
     q = Phone(line, 85)  # Odia isn't offered here (no Sarvam): the menu, as usual
     q.root = twiml(signed(line, "/phone/voice?lang=od", q.base(CallStatus="ringing")))
-    assert q.root.find("Gather").get("action") == f"{BASE}/phone/lang?c={q.call.id}"
+    assert q.root.find("Gather").get("action") == f"{BASE}/phone/lang?c={q.call.id}&s=0"
 
 
 def test_with_sarvam_the_menu_offers_odia_too(sarvam, monkeypatch):

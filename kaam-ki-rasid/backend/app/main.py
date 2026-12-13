@@ -1,6 +1,7 @@
 """Kaam Ki Rasid - FastAPI app. Serves the web app and the call API."""
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import io
@@ -26,7 +27,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import authstate, callstate, config, letters, llm, metrics, pdfgen, phone, rules, seal, speech, tasks, verify_page
+from . import authstate, callstate, config, db, letters, llm, metrics, pdfgen, phone, rules, seal, speech, tasks, verify_page
 from . import prompts as P
 from .dialogue import Call, Services
 from .nlu.translit import is_latin, to_roman
@@ -61,12 +62,13 @@ async def lifespan(_app):
     yield
 
 
-app = FastAPI(title="Kaam Ki Rasid", version="1.11.0", lifespan=lifespan)
+app = FastAPI(title="Kaam Ki Rasid", version="1.12.0", lifespan=lifespan)
 
 # v1.11.0: calls in progress, in this process or in Redis (CALL_STATE=redis), never evicted while talking; plus the
 # phone line's side tables. All three answer like dicts, so the code below reads them as before.
 _calls, _phone_meta, _phone_sids = callstate.make(lambda origin, as_of: services(origin, as_of))
-metrics.Gauge("kkr_live_calls", "Calls in progress in this process (web and phone).", read=lambda: len(_calls))
+metrics.Gauge("kkr_live_calls", "Calls in progress held by this process (web and phone; finished calls not counted).",
+              read=lambda: _calls.live())
 _calls_lock = threading.RLock()              # guards the phone side tables' multi-step updates
 _tts_cache: "OrderedDict[tuple, bytes]" = OrderedDict()
 _spoken: "OrderedDict[tuple, None]" = OrderedDict()  # lines the agent said: the only text /api/tts will voice
@@ -261,6 +263,41 @@ def _make_application(rec: dict, origin: str = "", to_po: bool = False) -> dict:
     return pdfgen.make_application(rec, _req_dir(rec["id"]), verify=_verify_info(rec, origin), to_po=to_po)
 
 
+_render_locks: dict[str, threading.Lock] = {}
+_render_locks_mx = threading.Lock()
+
+
+def _application_for_call(rec: dict, origin: str = "", to_po: bool = False) -> dict:
+    """v1.12.0: the receipt turn's PDF, per PDF_MODE. The receipt is already sealed when this runs; only the drawing
+    of its paper copy may wait. A pending copy is drawn on first download, so a lost job never loses the PDF."""
+    if to_po or config.PDF_MODE == "inline":
+        return _make_application(rec, origin, to_po)
+    if config.PDF_MODE == "background":
+        tasks.submit(render_application, rec["id"], origin)
+    return {"application_pending": True, "application_origin": origin or ""}
+
+
+def render_application(rid: str, origin: str | None = None) -> dict | None:
+    """Draw a receipt's application PDF and preview if they are still pending (a background job, or the first
+    download). Safe to run twice: the second run finds the files and does nothing."""
+    with _render_locks_mx:
+        lk = _render_locks.setdefault(rid, threading.Lock())
+    with lk:
+        rec = store.get_request(rid)
+        if not rec:
+            return None
+        if rec.get("application_pdf") and Path(rec["application_pdf"]).exists():
+            return rec
+        t0 = time.perf_counter()
+        files = _make_application(rec, rec.get("application_origin", "") if origin is None else origin)
+        metrics.PDF_RENDER.observe(time.perf_counter() - t0, kind="application")
+        files["application_pending"] = False
+        out = store.update_request(rid, files)
+    with _render_locks_mx:
+        _render_locks.pop(rid, None)
+    return out
+
+
 def _make_allowance(rec: dict, origin: str = "") -> dict:
     return pdfgen.make_allowance(rec, _req_dir(rec["id"]), store.get_settings(), verify=_verify_info(rec, origin))
 
@@ -346,7 +383,7 @@ def services(origin: str = "", as_of: date | None = None) -> Services:
         add_checkin=store.add_checkin, update_case=_demo_case(as_of) if as_of else store.update_case,
         delete_phone_data=store.delete_phone_data,
         add_sms=store.add_sms,
-        make_application=lambda rec, to_po=False: _make_application(rec, origin, to_po),
+        make_application=lambda rec, to_po=False: _application_for_call(rec, origin, to_po),
         make_allowance=lambda rec: _make_allowance(rec, origin),
         make_letter=lambda kind, rec: _make_letter(kind, rec, origin, as_of),
         llm_extract=llm.extract if config.llm_provider() else None, demo_date=as_of, origin=origin)
@@ -404,7 +441,7 @@ def view(rec: dict, line=_UNSET) -> dict:
               "roman": n["name"] if is_latin(n["name"]) else to_roman(n["name"])} for n in rec.get("names") or []]
     out = {k: v for k, v in rec.items() if k not in (
         "application_pdf", "application_png", "allowance_pdf", "stamped_photo", "job_card_photo", "audio", "seal",
-        "demo_tampered", "letters", "po_application_pdf")}
+        "demo_tampered", "letters", "po_application_pdf", "application_pending", "application_origin")}
     settings = store.get_settings()
     case = rec.get("case") or {}
     dates = rules.case_dates(rec, settings)
@@ -435,8 +472,10 @@ def view(rec: dict, line=_UNSET) -> dict:
         "job_card_photo": bool(rec.get("job_card_photo")),
         "seal": _seal_view(rec, _first_line(rid) if line is _UNSET else line),
         "urls": {
-            "application_pdf": _file_url(rid, "application.pdf") if rec.get("application_pdf") else None,
-            "application_png": _file_url(rid, "application.png") if rec.get("application_png") else None,
+            "application_pdf": _file_url(rid, "application.pdf")
+            if rec.get("application_pdf") or rec.get("application_pending") else None,
+            "application_png": _file_url(rid, "application.png")
+            if rec.get("application_png") or rec.get("application_pending") else None,
             "allowance_pdf": _file_url(rid, "allowance.pdf") if rec.get("allowance_pdf") else None,
             "po_application_pdf": _file_url(rid, "application-po.pdf") if rec.get("po_application_pdf") else None,
             "stamped_photo": _file_url(rid, "stamped") if rec.get("stamped_photo") else None,
@@ -465,7 +504,12 @@ def _open_checkins(rec: dict, dates: dict, today: date) -> dict:
     return {k: v.isoformat() for k, v in out.items() if v}
 
 
+def _spoken_key(text: str, lang: str) -> str:
+    return "kkr:spoken:" + hashlib.sha256(f"{lang}|{text}".encode()).hexdigest()[:32]
+
+
 def _remember_spoken(msgs: list[dict]) -> None:
+    lines = []
     with _spoken_lock:
         for m in msgs or []:
             lang = m.get("lang") or "hi"
@@ -473,8 +517,30 @@ def _remember_spoken(msgs: list[dict]) -> None:
                 if text:
                     _spoken[(text, lang)] = None
                     _spoken.move_to_end((text, lang))
+                    lines.append((text, lang))
         while len(_spoken) > 5000:
             _spoken.popitem(last=False)
+    r = getattr(_calls, "r", None)
+    if r is not None and lines:  # v1.12.0: with calls in Redis, any instance may be asked to voice this line
+        try:
+            with r.pipeline(transaction=False) as pipe:
+                for text, lang in lines:
+                    pipe.set(_spoken_key(text, lang), 1, ex=7200)
+                pipe.execute()
+        except Exception:  # noqa: BLE001 - this instance still knows the line; another one falls back to the
+            pass           # browser's voice for it (403), never to voicing text the agent did not say
+
+
+def _was_spoken(text: str, lang: str) -> bool:
+    if (text, lang) in _spoken:
+        return True
+    r = getattr(_calls, "r", None)
+    if r is None:
+        return False
+    try:
+        return bool(r.exists(_spoken_key(text, lang)))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _call_response(call: Call, resp: dict) -> dict:
@@ -510,6 +576,23 @@ def _lock_for(cid: str):
 async def _busy(request: Request, exc: callstate.Busy):
     # Back-pressure instead of dropping a call: the client (or Twilio) tries again shortly.
     return JSONResponse({"error": "busy", "detail": str(exc)}, status_code=503, headers={"Retry-After": "2"})
+
+
+async def _db_unavailable(request: Request, exc: Exception):
+    """v1.12.0: the database is out of reach (PostgreSQL restarting, a dropped connection, SQLite locked): "try
+    again in a moment" (503 + Retry-After), which the app's own pages and the load tool retry with the same
+    Idempotency-Key. Nothing was half-saved: each save is one transaction. Any other database error is a bug and
+    stays a 500."""
+    if not db.is_unavailable(exc):
+        raise exc
+    metrics.FALLBACKS.inc(dependency="database", reason="unavailable")
+    log.warning("Database unavailable (%s): answered 503, try again", type(exc).__name__)
+    return JSONResponse({"error": "busy", "detail": "The record book is briefly unavailable. Please try again."},
+                        status_code=503, headers={"Retry-After": "2"})
+
+
+for _err in db.unavailable_errors():
+    app.add_exception_handler(_err, _db_unavailable)
 
 
 # ---------------------------------------------------------------- API
@@ -888,6 +971,8 @@ def get_file(rid: str, name: str):
            "allowance.pdf": "allowance_pdf", "stamped": "stamped_photo", "jobcard": "job_card_photo",
            "application-po.pdf": "po_application_pdf"}.get(name)
     media_type = None
+    if key in ("application_pdf", "application_png") and rec.get("application_pending") and not rec.get(key):
+        rec = render_application(rid) or rec  # v1.12.0: drawn on first download (PDF_MODE lazy or background)
     if key:
         path = rec.get(key)
     elif name.startswith("letter-") and name.endswith(".pdf"):
@@ -1266,7 +1351,12 @@ def _twilio_candidates(request: Request) -> list[tuple[str, str]]:
 
 _refused: list[float] = []      # when the app last logged a refused webhook in detail (at most 30 an hour)
 _verified: set[str] = set()     # addresses already logged as working
-_trial_signer = secrets.token_bytes(32)
+
+
+def _trial_signer() -> bytes:
+    """v1.12.0: derived from the session key in DATA_DIR (the same on every instance that shares the volume), so a
+    trial-console Gather answered by another worker or instance still authenticates. Was a per-process random key."""
+    return hmac.new(_session_secret(), b"kkr trial-console ticket v1", "sha256").digest()
 
 
 def _redact_phone_query(url: str) -> str:
@@ -1289,7 +1379,7 @@ logging.getLogger("uvicorn.access").addFilter(_PhoneAccessFilter())
 
 
 def _trial_ticket(path: str, cid: str, sid: str) -> str:
-    return hmac.new(_trial_signer, f"{path}|{cid}|{sid}".encode(), "sha256").hexdigest()
+    return hmac.new(_trial_signer(), f"{path}|{cid}|{sid}".encode(), "sha256").hexdigest()
 
 
 def _trial_authenticated(request: Request, fields: dict) -> bool:
@@ -1309,7 +1399,9 @@ def _trial_authenticated(request: Request, fields: dict) -> bool:
         key = params.get("trial_key", "")
         return (fields.get("Direction") == "inbound" and bool(key)
                 and hmac.compare_digest(hashlib.sha256(key.encode()).hexdigest(), digest))
-    if path not in ("/phone/lang", "/phone/turn") or set(params) != {"c", "ticket"}:
+    if path not in ("/phone/lang", "/phone/turn") or not {"c", "ticket"} <= set(params) <= {"c", "ticket", "s"}:
+        return False
+    if "s" in params and not re.fullmatch(r"\d{1,4}", params["s"]):  # v1.12.0: the step tag, a small number
         return False
     cid = params["c"]
     with _calls_lock:
@@ -1321,7 +1413,9 @@ def _trial_authenticated(request: Request, fields: dict) -> bool:
 
 
 def _phone_action(base: str, path: str, call: Call) -> str:
-    url = f"{base}{path}?c={call.id}"
+    # v1.12.0: &s= is the step this Gather answers. Twilio signs the whole address, so it cannot be altered, and a
+    # webhook that arrives twice for one step (Twilio retrying, a proxy resending) is answered once (_phone_claim).
+    url = f"{base}{path}?c={call.id}&s={call.phone_step}"
     with _calls_lock:
         if _phone_meta.get(call.id, {}).get("trial_gateway"):
             return url + "&ticket=" + _trial_ticket(path, call.id, call.phone_sid)
@@ -1465,6 +1559,115 @@ def _phone_step(call: Call, fn, *args, **kwargs) -> dict:
             return call.recover()
 
 
+PHONE_REPEAT_WAIT = 12.0  # v1.12.0: a repeated webhook waits this long for the first one's answer (Twilio allows 15 s)
+
+
+def _phone_step_param(s: str) -> int | None:
+    return int(s) if re.fullmatch(r"\d{1,4}", s or "") else None
+
+
+def _phone_key(step: int | None) -> str:
+    return "phone:start" if step is None else f"phone:{step}"
+
+
+def _phone_claim(call: Call, step: int | None) -> tuple[Call, bool]:
+    """v1.12.0: take one phone step under the call's lock (shared by all instances with CALL_STATE=redis).
+    step None is the call's first webhook (/phone/voice, /phone/out). Returns (call, True) for a step not seen
+    before; (call, False) for a repeat: the call is then not advanced again."""
+    with _lock_for(call.id):
+        cur = _calls.get(call.id) or call
+        key = _phone_key(step)
+        taken = (cur.idem_key == key
+                 or (step is None and (cur.idem_key or "").startswith("phone:"))
+                 or (step is not None and step < cur.phone_step))
+        if taken:
+            return cur, False
+        if step is not None:
+            cur.phone_step = step + 1
+        cur.idem_key, cur.idem_resp = key, None
+        return cur, True
+
+
+def _phone_remember(call: Call, step: int | None, out: Response) -> None:
+    """Keep the TwiML a step answered with, for a repeat of the same webhook."""
+    try:
+        body = bytes(out.body).decode("utf-8")
+        with _lock_for(call.id):
+            cur = _calls.get(call.id)
+            if cur is not None and cur.idem_key == _phone_key(step):
+                cur.idem_resp = {"twiml": body}
+    except callstate.Busy:
+        log.warning("Phone call %s: could not keep step %s's answer (call busy)", call.id, step)
+
+
+async def _phone_repeat(request: Request, call: Call, step: int | None) -> Response:
+    """A webhook sent again for a step the call already took: the same TwiML again, nothing run twice. If the first
+    request is still working on it, wait for its answer; if it never comes (its instance stopped mid-step), ask
+    the call's current question again rather than leave the caller in silence."""
+    metrics.DUPLICATES.inc(kind="phone_webhook")
+    deadline = time.monotonic() + PHONE_REPEAT_WAIT
+    cur = call
+    while True:
+        cur = await run_in_threadpool(_calls.get, call.id) or cur
+        cached = cur.idem_resp.get("twiml") if isinstance(cur.idem_resp, dict) else None
+        if cached and (cur.idem_key or "").startswith("phone:"):
+            return _xml(cached)
+        if time.monotonic() > deadline:
+            break
+        await asyncio.sleep(0.1)
+    log.warning("Phone call %s: step %s repeated and its first answer never came; asking again", call.id, step)
+    if cur.ended:
+        return _phone_gone()
+    resp = await run_in_threadpool(_phone_step, cur, cur.recover)
+    return await _phone_twiml(cur, resp, _phone_base(request))
+
+
+def _phone_known(sid: str) -> Call | None:
+    """The call this CallSid's first webhook already started, if that webhook could be arriving again: Twilio
+    retries within 15 s and before any answer was taken. (Test and replayed ids reused later make a new call.)"""
+    with _calls_lock:
+        known = _calls.get(_phone_sids.get(sid, ""))
+        if known is None or known.ended or known.phone_step != 0:
+            return None
+        started = (_phone_meta.get(known.id) or {}).get("started") or 0
+        return known if time.time() - started < 60 else None
+
+
+def _phone_hold(request: Request) -> Response:
+    """v1.12.0: the call's state is briefly out of reach (Redis away and this instance never served the call, or
+    the call busy past LOCK_WAIT): a second of silence, then Twilio asks the same address again, instead of
+    Twilio's "an application error has occurred". The address is the one Twilio signed, so the retry is signed too."""
+    metrics.FALLBACKS.inc(dependency="call_state", reason="phone_hold")
+    q = request.url.query
+    again = escape(f"{_phone_base(request)}{request.url.path}" + (f"?{q}" if q else ""), quote=False)
+    return _xml(phone.response(f'<Pause length="1"/><Redirect method="POST">{again}</Redirect>'))
+
+
+def _phone_hangup_once(call: Call) -> None:
+    """Close our side of a call once, even if its status webhook arrives twice at two instances."""
+    with _lock_for(call.id):
+        cur = _calls.get(call.id) or call
+        if not cur.ended:
+            try:
+                cur.hangup()
+            except Exception:  # noqa: BLE001
+                log.exception("Phone call %s: hangup failed", call.id)
+
+
+def _first_time(call: Call, field: str, value: str) -> bool:
+    """True the first time a value (e.g. a RecordingSid) is seen for this call; a repeated webhook gets False."""
+    with _calls_lock:
+        m = _phone_meta.get(call.id)
+        if m is None or not value:
+            return True
+        seen = list(m.get(field) or [])
+        if value in seen:
+            return False
+        m[field] = (seen + [value])[-20:]
+        _phone_meta.save(call.id)
+        return True
+
+
 def _forget_recording(url: str) -> None:
     """Delete a recording from Twilio without keeping the caller waiting."""
     if url and phone.twilio_url(url) and phone.can_dial():
@@ -1496,18 +1699,32 @@ async def phone_voice(request: Request, lang: str = ""):
     f = await _phone_request(request)
     if not f.get("CallSid"):
         raise HTTPException(400, "CallSid missing")
+    known = _phone_known(f["CallSid"])
+    if known is not None:  # v1.12.0: the same call's first webhook again: the same answer, no second call
+        return await _phone_repeat(request, known, None)
     number = phone.e164(f.get("From", ""))
     langs = phone.menu_languages()
     caller = phone.pretty(number) if number else f"unknown-{secrets.token_hex(3)}"
     call = Call(services(_origin_of(request)), kind="request", lang=langs[0] if langs else "hi", channel="phone",
                 caller_id=caller, returning=_returning_receipt(caller if number else "", "phone"))
-    try:
-        _register_phone(call, f["CallSid"], "in")
-    except callstate.Busy:  # v1.11.0: every line busy: say so instead of dropping a call in progress
-        return _xml(phone.response(phone.say(phone.HINTS["busy"]["hi"]) + "<Hangup/>"))
+    with _calls_lock:  # look again and register in one step: two copies arriving together still make one call
+        known = _phone_known(f["CallSid"])
+        if known is None:
+            try:
+                _register_phone(call, f["CallSid"], "in")
+            except callstate.Busy:  # v1.11.0: every line busy: say so instead of dropping a call in progress
+                return _xml(phone.response(phone.say(phone.HINTS["busy"]["hi"]) + "<Hangup/>"))
+    if known is not None:
+        return await _phone_repeat(request, known, None)
     if getattr(request.state, "trial_gateway", False):
         _phone_mark(call, trial_gateway=True)
-    base = _phone_base(request)
+    call, _ = await run_in_threadpool(_phone_claim, call, None)
+    out = await _phone_voice(call, _phone_base(request), lang, langs)
+    await run_in_threadpool(_phone_remember, call, None, out)
+    return out
+
+
+async def _phone_voice(call: Call, base: str, lang: str, langs: list) -> Response:
     if lang and phone.lang_ok(lang):
         call.lang = lang
     elif len(langs) > 1:
@@ -1520,11 +1737,26 @@ async def phone_voice(request: Request, lang: str = ""):
 
 
 @app.post("/phone/lang")
-async def phone_lang(request: Request, c: str = ""):
+async def phone_lang(request: Request, c: str = "", s: str = ""):
     """The language menu's answer: its key (1 Hindi, 2 Odia ... as the menu said); no key or another key: the
     first language."""
     f = await _phone_request(request)
-    call = _phone_call(c, f.get("CallSid"))
+    step = _phone_step_param(s)
+    try:
+        call = _phone_call(c, f.get("CallSid"))
+        if call is not None and step is not None:
+            call, fresh = await run_in_threadpool(_phone_claim, call, step)
+            if not fresh:
+                return await _phone_repeat(request, call, step)
+        out = await _phone_lang(request, f, call)
+    except callstate.Busy:
+        return _phone_hold(request)
+    if call is not None and step is not None:
+        await run_in_threadpool(_phone_remember, call, step, out)
+    return out
+
+
+async def _phone_lang(request: Request, f: dict, call: Call | None) -> Response:
     if not call or call.ended:
         return _phone_gone()
     _phone_hop(call)
@@ -1545,9 +1777,14 @@ async def phone_out(request: Request, c: str = ""):
     call = _phone_call(c, f.get("CallSid"))
     if not call or call.ended or (call.kind == "checkin" and not store.get_request(call.request_id or "")):
         return _phone_gone()
+    call, fresh = await run_in_threadpool(_phone_claim, call, None)
+    if not fresh:  # v1.12.0: the same pick-up webhook again
+        return await _phone_repeat(request, call, None)
     _phone_mark(call, answered=time.time())
     resp = await run_in_threadpool(_phone_step, call, call.recover if call.transcript else call.start)
-    return await _phone_twiml(call, resp, _phone_base(request))
+    out = await _phone_twiml(call, resp, _phone_base(request))
+    await run_in_threadpool(_phone_remember, call, None, out)
+    return out
 
 
 async def _phone_heard(url: str, lang: str) -> tuple[str | None, str | None, float | None, bool]:
@@ -1569,11 +1806,27 @@ async def _phone_heard(url: str, lang: str) -> tuple[str | None, str | None, flo
 
 
 @app.post("/phone/turn")
-async def phone_turn(request: Request, c: str = "", rec: str = "", silent: str = ""):
-    """The caller answered (speech or keys), stayed silent, or (Odia) left a short recording."""
+async def phone_turn(request: Request, c: str = "", rec: str = "", silent: str = "", s: str = ""):
+    """The caller answered (speech or keys), stayed silent, or (Odia) left a short recording.
+    v1.12.0: s is the step the answer belongs to; the same step sent twice is answered once (_phone_claim)."""
     f = await _phone_request(request)
+    step = _phone_step_param(s)
+    try:
+        call = _phone_call(c, f.get("CallSid"))
+        if call is not None and step is not None:
+            call, fresh = await run_in_threadpool(_phone_claim, call, step)
+            if not fresh:  # (a repeat leaves its recording alone: the first request is fetching it)
+                return await _phone_repeat(request, call, step)
+        out = await _phone_turn(request, f, call, rec, silent)
+    except callstate.Busy:
+        return _phone_hold(request)
+    if call is not None and step is not None:
+        await run_in_threadpool(_phone_remember, call, step, out)
+    return out
+
+
+async def _phone_turn(request: Request, f: dict, call: Call | None, rec: str, silent: str) -> Response:
     rec_url = (f.get("RecordingUrl") or "") if rec else ""
-    call = _phone_call(c, f.get("CallSid"))
     if not call or call.ended:
         _forget_recording(rec_url)
         return _phone_gone()
@@ -1641,8 +1894,7 @@ async def phone_status(request: Request):
         with _calls_lock:
             call = _calls.get(_phone_sids.get(f.get("CallSid") or "", ""))
         if call:
-            if not call.ended:
-                await run_in_threadpool(_phone_step, call, call.hangup)
+            await run_in_threadpool(_phone_hangup_once, call)  # v1.12.0: once, even if this webhook comes twice
             _phone_ended(call, None if status == "completed" else status)
     return Response(status_code=204)
 
@@ -1660,6 +1912,9 @@ async def phone_recording(request: Request, c: str = ""):
             _forget_recording(url)
         return Response(status_code=204)
     call = _phone_call(c, f.get("CallSid"))
+    if call and not _first_time(call, "recordings", f.get("RecordingSid") or url):
+        metrics.DUPLICATES.inc(kind="phone_webhook")  # v1.12.0: kept already; the first request deletes Twilio's copy
+        return Response(status_code=204)
     rid = call.request_id if call else None
     try:
         if rid and store.get_request(rid):
@@ -2033,7 +2288,7 @@ async def tts(body: TTSBody):
     if not speech.enabled():
         return JSONResponse({"error": "sarvam_disabled"}, status_code=503)
     key = (body.text, body.lang)
-    if key not in _spoken:
+    if not await run_in_threadpool(_was_spoken, body.text, body.lang):
         # Only the agent's own lines are voiced, so nobody can spend the Sarvam credits on other text.
         return JSONResponse({"error": "not_an_agent_line"}, status_code=403)
     if key in _tts_cache:

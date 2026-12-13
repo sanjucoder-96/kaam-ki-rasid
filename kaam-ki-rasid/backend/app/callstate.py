@@ -129,6 +129,11 @@ class MemoryCalls:
         with self._mx:
             return list(self._calls.items())
 
+    def live(self) -> int:
+        """Calls held here that have not ended (with Redis, this process's copies: a call can be held by several)."""
+        with self._mx:
+            return sum(1 for c in self._calls.values() if not c.ended)
+
     def clear(self) -> None:
         with self._mx:
             self._calls.clear()
@@ -136,14 +141,36 @@ class MemoryCalls:
             self._locks.clear()
 
     # writes
+    def _has_room(self) -> bool:
+        """v1.12.0: room for one more call. Expired calls go first, then ENDED calls (finished, their receipts
+        saved), oldest first; a call still in progress is never pushed out. (1.11.0 kept ended calls for their full
+        30 minutes, so under sustained load a table full of finished calls refused new ones: found by the
+        1,000-session soak test.)"""
+        if len(self._calls) < self.max_calls:
+            return True
+        self.prune()
+        if len(self._calls) >= self.max_calls:
+            self._make_room()
+        return len(self._calls) < self.max_calls
+
+    def _make_room(self) -> None:
+        spare = max(1, self.max_calls // 20)       # a little headroom, so not every new call scans the table
+        gone = [cid for cid, c in self._calls.items() if c.ended and not self._busy(cid)][:spare]
+        for cid in gone:
+            self._forget(cid)
+        if gone:
+            metrics.CALLS_EXPIRED.inc(len(gone))
+
+    def _busy(self, cid: str) -> bool:
+        lk = self._locks.get(cid)
+        return lk is not None and lk.locked()
+
     def add(self, call: Call) -> Call:
-        """A new call. Never pushes out a call in progress: a full table answers Busy instead."""
+        """A new call. Never pushes out a call in progress: a table full of live calls answers Busy instead."""
         with self._mx:
-            if call.id not in self._calls:
-                self.prune()
-                if len(self._calls) >= self.max_calls:
-                    metrics.CALLS_REFUSED.inc(reason="table_full")
-                    raise Busy("Too many calls in progress. Please try again in a minute.")
+            if call.id not in self._calls and not self._has_room():
+                metrics.CALLS_REFUSED.inc(reason="table_full")
+                raise Busy("Too many calls in progress. Please try again in a minute.")
             self._calls[call.id] = call
             self._seen[call.id] = time.time()
         self.save(call)
@@ -218,7 +245,12 @@ class RedisCalls(MemoryCalls):
             raw = self.r.get(self._key(cid))
         except Exception as e:  # noqa: BLE001 - Redis down: the calls this instance serves carry on
             self._degraded("get", e)
-            return super().get(cid, default)
+            local = super().get(cid)
+            if local is None:
+                # v1.12.0: a call this instance has never served, while the shared store is away: "try again in a
+                # moment" (HTTP 503 + Retry-After), never "no such call" (404), which would end it for good
+                raise Busy("Call state is briefly unavailable. Please try again.") from e
+            return local
         if raw is None:
             local = super().get(cid)
             if local is not None and not local.ended:
@@ -253,13 +285,51 @@ class RedisCalls(MemoryCalls):
     def __len__(self) -> int:  # calls this instance is serving (the gauge says "in this process")
         return super().__len__()
 
+    def __contains__(self, cid) -> bool:
+        try:
+            return self.get(cid) is not None
+        except Busy:  # Redis away and not served here: not known to this instance
+            return False
+
+    def start_flusher(self, interval: float = 2.0) -> None:
+        """v1.12.0: write back calls saved while Redis was away as soon as it answers again, even if no request
+        comes in for them meanwhile (until then only this instance has their latest state)."""
+        if getattr(self, "_flusher", None) is not None:
+            return
+        self._stop = threading.Event()
+
+        def loop():
+            while not self._stop.wait(interval):
+                if self._dirty:
+                    try:
+                        self.flush_dirty()
+                    except Exception:  # noqa: BLE001 - tried again on the next tick
+                        pass
+
+        self._flusher = threading.Thread(target=loop, name="kkr-call-flusher", daemon=True)
+        self._flusher.start()
+
+    def stop_flusher(self) -> None:
+        if getattr(self, "_flusher", None) is not None:
+            self._stop.set()
+            self._flusher = None
+
+    def _make_room(self) -> None:
+        """Here this instance's table is only a cache: every call written to Redis is safe there, live or ended, and
+        is loaded again on its next turn. So the least recently used saved calls (ended ones first) leave the cache;
+        only calls not yet written back (Redis away) and calls mid-turn must stay."""
+        spare = max(1, self.max_calls // 20)
+        clean = [cid for cid in self._calls if cid not in self._dirty and not self._busy(cid)]
+        gone = ([cid for cid in clean if self._calls[cid].ended] + [cid for cid in clean
+                                                                   if not self._calls[cid].ended])[:spare]
+        for cid in gone:
+            self._forget(cid)
+
     def add(self, call: Call) -> Call:
         with self._mx:
-            if call.id not in self._calls:
-                self.prune()
-                if len(self._calls) >= self.max_calls:
-                    metrics.CALLS_REFUSED.inc(reason="table_full")
-                    raise Busy("Too many calls in progress on this instance. Please try again in a minute.")
+            if call.id not in self._calls and not self._has_room():
+                metrics.CALLS_REFUSED.inc(reason="table_full")
+                raise Busy("Too many calls in progress on this instance. Please try again in a minute.")
             self._calls[call.id] = call
             self._seen[call.id] = time.time()
             self._ver.setdefault(call.id, 0)
@@ -297,11 +367,15 @@ class RedisCalls(MemoryCalls):
 
     def flush_dirty(self) -> int:
         """Write back calls saved while Redis was away. Returns how many were written."""
-        with self._mx:
-            pending = [self._calls[c] for c in list(self._dirty) if c in self._calls]
+        with self._mx:  # (a call in the middle of a turn is skipped: its lock saves it when the turn ends)
+            pending = [self._calls[c] for c in list(self._dirty)
+                       if c in self._calls and not (c in self._locks and self._locks[c].locked())]
+        written = 0
         for call in pending:
             self._write(call)
-        return len(pending) - len(self._dirty)
+            with self._mx:
+                written += call.id not in self._dirty
+        return written
 
     @contextmanager
     def lock(self, cid: str):
@@ -421,6 +495,7 @@ def make(make_services):
         from redis import Redis
 
         client = Redis.from_url(config.REDIS_URL, socket_timeout=2, socket_connect_timeout=2)
-        return (RedisCalls(client, make_services), SharedMap(client, "kkr:phonemeta:"),
-                SharedMap(client, "kkr:phonesid:"))
+        calls = RedisCalls(client, make_services)
+        calls.start_flusher()
+        return calls, SharedMap(client, "kkr:phonemeta:"), SharedMap(client, "kkr:phonesid:")
     return MemoryCalls(), SharedMap(), SharedMap()

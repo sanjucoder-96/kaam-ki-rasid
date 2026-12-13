@@ -177,5 +177,12 @@ CALL_SAVES = Counter("kkr_call_state_saves_total", "Call states written to Redis
 DUPLICATES = Counter("kkr_duplicates_suppressed_total",
                      "Retried or replayed requests answered from the first answer (turn, call_start, receipt).",
                      ("kind",))
+PDF_RENDER = Histogram("kkr_pdf_render_seconds", "Time to draw a receipt's paper copy (PDF and preview), by kind.",
+                       ("kind",), buckets=(0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10))
+CIRCUIT_OPEN = Gauge("kkr_circuit_open", "1 while a dependency's circuit breaker is open (calls use their fallback).",
+                     ("dependency",))
+CIRCUIT_SKIPS = Counter("kkr_circuit_skips_total", "Requests not sent because the dependency's breaker was open.",
+                        ("dependency",))
+DB_RECONNECTS = Counter("kkr_db_reconnects_total", "PostgreSQL connections re-opened after the server or network dropped.")
 LOGINS = Counter("kkr_logins_total", "Helper sign-in attempts, by result (ok, wrong_pin, locked).", ("result",))
 BUILD = Gauge("kkr_build_info", "The running version (value is always 1).", ("version",))

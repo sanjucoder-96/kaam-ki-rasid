@@ -256,3 +256,132 @@ def test_phone_side_tables_are_shared_too():
     a.save("c1")
     assert b["c1"] == {"hops": 2, "started": 5.0}
     assert b.get("missing") is None and "missing" not in b
+
+
+# ------------------------------------------------------------------ v1.12.0: outages answer "try again", never "gone"
+def test_redis_outage_on_a_call_this_instance_never_served_answers_busy_not_missing():
+    server = fakeredis.FakeServer()
+    a = callstate.RedisCalls(fakeredis.FakeRedis(server=server), make_services)
+    call = Call(main.services())
+    call.start()
+    a.add(call)
+    b = callstate.RedisCalls(dead_client(), make_services)   # another instance, while Redis is away
+    with pytest.raises(callstate.Busy):
+        b.get(call.id)                                       # 503 + Retry-After, not 404 "call not found"
+    assert call.id not in b                                  # (membership stays a plain yes/no)
+    b.r = fakeredis.FakeRedis(server=server)                 # Redis is back: the retry finds the call
+    assert b.get(call.id).id == call.id
+
+
+def test_the_api_answers_503_when_redis_is_away_and_the_call_lives_elsewhere(monkeypatch):
+    server = fakeredis.FakeServer()
+    reg = callstate.RedisCalls(fakeredis.FakeRedis(server=server), make_services)
+    monkeypatch.setattr(main, "_calls", reg)
+    with TestClient(main.app) as c:
+        cid = c.post("/api/calls", json={"kind": "request", "lang": "hi"}).json()["call_id"]
+        monkeypatch.setattr(main, "_calls", callstate.RedisCalls(dead_client(), make_services))  # another instance
+        r = c.post(f"/api/calls/{cid}/turn", json={"transcript": "हाँ"})
+        assert r.status_code == 503 and r.headers["retry-after"] == "2"
+        monkeypatch.setattr(main, "_calls", reg)
+        assert c.post(f"/api/calls/{cid}/turn", json={"transcript": "हाँ"}).json()["state"] == "REQUEST"
+
+
+def test_calls_saved_during_an_outage_are_written_back_without_waiting_for_a_turn():
+    good = fakeredis.FakeRedis()
+    reg = callstate.RedisCalls(good, make_services)
+    call = Call(main.services())
+    call.start()
+    reg.add(call)
+    reg.r = dead_client()
+    turn(reg, call.id, "हाँ")                                # saved only here while Redis is away
+    assert call.id in reg._dirty
+    reg.r = good
+    reg.start_flusher(interval=0.05)
+    try:
+        end = time.time() + 3
+        while reg._dirty and time.time() < end:
+            time.sleep(0.02)
+        assert not reg._dirty                                # written back by the flusher, no request needed
+        assert callstate.RedisCalls(good, make_services).get(call.id).consent
+    finally:
+        reg.stop_flusher()
+
+
+def test_the_flusher_leaves_a_call_alone_while_its_turn_is_running():
+    good = fakeredis.FakeRedis()
+    reg = callstate.RedisCalls(good, make_services)
+    call = Call(main.services())
+    call.start()
+    reg.add(call)
+    reg._dirty.add(call.id)
+    with reg._local_lock(call.id):
+        assert reg.flush_dirty() == 0 and call.id in reg._dirty  # mid-turn: its lock saves it at the end
+    assert reg.flush_dirty() == 1 and not reg._dirty
+
+
+# ------------------------------------------------------------------ v1.12.0: what else instances must share
+def test_any_instance_voices_a_line_another_instance_said(monkeypatch):
+    from app import speech
+
+    async def synthesize(text, lang, timeout=None):
+        return b"RIFF-fake-wav"
+
+    monkeypatch.setattr(speech, "enabled", lambda: True)
+    monkeypatch.setattr(speech, "synthesize", synthesize)
+    server = fakeredis.FakeServer()
+    monkeypatch.setattr(main, "_calls", callstate.RedisCalls(fakeredis.FakeRedis(server=server), make_services))
+    with TestClient(main.app) as c:
+        line = c.post("/api/calls", json={"lang": "hi"}).json()["agent"][0]
+        main._spoken.clear()             # the TTS request reaches another instance, which never said this line
+        main._tts_cache.clear()
+        ok = c.post("/api/tts", json={"text": line["speak"], "lang": line["lang"]})
+        assert ok.status_code == 200 and ok.content == b"RIFF-fake-wav"
+        other = c.post("/api/tts", json={"text": "कुछ भी बोलो, मुफ़्त में", "lang": "hi"})
+        assert other.status_code == 403  # still only the agent's own lines, on every instance
+
+
+def test_trial_console_tickets_hold_on_every_instance():
+    t = main._trial_ticket("/phone/turn", "abc123def456", "CA" + "1" * 32)
+    assert t == main._trial_ticket("/phone/turn", "abc123def456", "CA" + "1" * 32)  # no per-process random key
+    assert t != main._trial_ticket("/phone/lang", "abc123def456", "CA" + "1" * 32)
+
+
+# ------------------------------------------------------------------ v1.12.0: finished calls make room
+def test_a_table_full_of_finished_calls_makes_room_for_new_ones():
+    """Found by the 1,000-session soak test: 1.11.0 kept ended calls their full 30 minutes, so under sustained load
+    the table filled with finished calls and refused every new one ("start call: HTTP 503")."""
+    reg = callstate.MemoryCalls(max_calls=3)
+    done = [reg.add(Call(main.services())) for _ in range(3)]
+    for c in done:
+        c.ended = True
+    new = reg.add(Call(main.services()))                       # no Busy: a finished call made room
+    assert reg.get(new.id) is new and reg.get(done[0].id) is None and len(reg) == 3
+
+
+def test_ended_calls_make_room_but_a_call_in_progress_never_does():
+    reg = callstate.MemoryCalls(max_calls=3)
+    a, b, c = (reg.add(Call(main.services())) for _ in range(3))
+    b.ended = True
+    reg.add(Call(main.services()))
+    assert reg.get(a.id) is a and reg.get(c.id) is c and reg.get(b.id) is None
+    with pytest.raises(callstate.Busy):                        # now three live calls: the next one waits
+        reg.add(Call(main.services()))
+
+
+def test_with_redis_the_instance_copy_is_a_cache_that_never_refuses_while_redis_has_the_calls():
+    r = fakeredis.FakeRedis()
+    reg = callstate.RedisCalls(r, make_services, max_calls=3)
+    first = [reg.add(Call(main.services())) for _ in range(3)]
+    extra = reg.add(Call(main.services()))                     # live calls all, still room: they are safe in Redis
+    assert len(reg) == 3 and reg.get(extra.id) is extra
+    back = reg.get(first[0].id)                                # the one that left the cache is loaded again
+    assert back is not None and back.id == first[0].id
+
+
+def test_with_redis_away_unsaved_calls_are_never_dropped_from_the_cache():
+    reg = callstate.RedisCalls(fakeredis.FakeRedis(), make_services, max_calls=2)
+    reg.r = dead_client()
+    kept = [reg.add(Call(main.services())) for _ in range(2)]  # written nowhere else: they must stay here
+    with pytest.raises(callstate.Busy):
+        reg.add(Call(main.services()))
+    assert all(reg.get(c.id) is c for c in kept)

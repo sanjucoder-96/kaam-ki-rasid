@@ -14,7 +14,7 @@ from datetime import date
 
 import httpx
 
-from . import config, metrics
+from . import config, metrics, resilience
 
 log = logging.getLogger("kkr.llm")
 
@@ -86,14 +86,19 @@ def extract(text: str, target: str | None, today: date, lang: str, timeout: floa
     if not provider or not text:
         return None
     seconds = timeout or (config.PHONE_LLM_TIMEOUT_SECONDS if channel == "phone" else config.LLM_TIMEOUT_SECONDS)
+    if not resilience.LLM.allow():  # v1.12.0: the LLM failed again and again: rules at once, no timeout to sit out
+        metrics.FALLBACKS.inc(dependency="llm", reason="circuit_open")
+        return None
     job = _pool.submit(_extract, provider, text, target, today, seconds)
     try:
         out = job.result(timeout=seconds)
     except FutureTimeout:
+        resilience.LLM.failure()
         metrics.FALLBACKS.inc(dependency="llm", reason="timeout")
         log.warning("LLM extraction took longer than %g s, using rules", seconds)
         return None
     except Exception as e:  # noqa: BLE001
+        resilience.LLM.failure()
         metrics.FALLBACKS.inc(dependency="llm", reason="error")
         log.warning("LLM extraction failed, using rules: %s", e)
         return None
@@ -120,11 +125,15 @@ def _extract(provider: str, text: str, target: str | None, today: date, seconds:
                          {"Authorization": f"Bearer {config.LLM_API_KEY}"},
                          {"model": config.LLM_MODEL, "messages": messages, "temperature": 0,
                           "response_format": {"type": "json_object"}}, seconds)
+        resilience.LLM.success()  # the service answered (a reply without JSON is not an outage)
         content = data["choices"][0]["message"].get("content") or ""
         out = _first_json(content)
         if not isinstance(out, dict):
             return None
         return out
     except Exception as e:  # noqa: BLE001
+        # HTTP errors and 429s: the service failed (a timeout is counted once, by extract())
+        if not isinstance(e, (KeyError, IndexError, TypeError, httpx.TimeoutException)):
+            resilience.LLM.failure()
         log.warning("LLM extraction failed, using rules: %s", e)
         return None

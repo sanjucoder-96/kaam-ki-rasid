@@ -18,7 +18,7 @@ when every third-party service is slow or gone.
 4. **Privacy by construction.** Consent first, data minimisation (the durable record begins at the confirmed
    receipt), redaction of OTP / bank / Aadhaar mentions, delete on request with an untraceable tombstone, and a public
    check page that shows no personal data.
-5. **Small, legible, testable.** No framework on the frontend, no build step, one SQLite file, 966 tests that read
+5. **Small, legible, testable.** No framework on the frontend, no build step, one SQLite file, 1,066 tests that read
    like the scenarios they protect.
 
 ## System context
@@ -239,7 +239,7 @@ The code is already split along the lines a larger deployment needs, so each ste
 * `backend/app/dialogue.py` `Call.turn`: the whole conversation logic in one place.
 * `backend/app/nlu/lexicon.py`: every word list, with the reason each is matched the way it is.
 * `backend/app/rules.py`: the Act's clocks.
-* `backend/tests/`: 966 tests named as sentences, e.g. `test_confusion_is_never_a_no`.
+* `backend/tests/`: 1,066 tests named as sentences, e.g. `test_confusion_is_never_a_no`.
 * [SCENARIOS.md](SCENARIOS.md): every real-world situation and the test that proves it.
 
 ## Optional scale-out backends (v1.10.0, v1.11.0)

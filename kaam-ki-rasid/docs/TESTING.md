@@ -6,7 +6,7 @@
 cd backend
 python -m venv .venv && . .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt pytest
-python -m pytest -q                                  # 1,025 tests, about 2 minutes, no keys and no network needed
+python -m pytest -q                                  # 1,066 tests (2 skip without PostgreSQL), about 2 minutes, no keys or network
 DATABASE_URL=postgresql://user:pass@host/db python -m pytest -q   # the same suite on PostgreSQL (v1.10.0)
 ```
 
@@ -26,6 +26,48 @@ fallbacks in [FALLBACKS.md](FALLBACKS.md) are tested.
 | HTTP API, helper sign-in, server safety, returning callers | `test_api.py`, `test_auth.py`, `test_security.py`, `test_returning.py` |
 | Phone line: signed webhooks, keypad, trial step limit, four languages | `test_phone.py` |
 | 1.7.0 fixes and the call recording | `test_v170_fixes.py`, `test_v170_audio.py` |
+
+### Load, failures and duplicates (v1.12.0)
+
+- `test_pdf_mode_v1120.py`: with `PDF_MODE=lazy` the receipt is sealed and linked at once and the first download
+  renders the PDF exactly once; `background` mode on a thread; a lost job still yields the PDF; `inline` unchanged.
+- `test_resilience_v1120.py`: a breaker opens after repeated failures, half-opens after the cool-down and closes on a
+  success; a dead LLM costs its timeout only until the breaker opens; 429 opens it; the Sarvam breaker skips at once;
+  a PostgreSQL connection comes back after it drops (with `DATABASE_URL`); a locked or unreachable database answers
+  503 with `Retry-After`, any other database error stays 500.
+- `test_phone_dedupe_v1120.py`: every `<Gather>` carries its step; the same webhook twice is answered once, word for
+  word (including the read-back "yes": one receipt); a repeat that arrives while the first is still working waits
+  for its answer; a first webhook twice makes one call; status and recording callbacks twice act once; a changed
+  step fails Twilio's signature check.
+- `test_callstate_v1110.py` (v1.12.0 additions): finished calls make room in a full table, calls in progress never;
+  with Redis the instance's table is a cache that never refuses while its calls are saved in Redis, and keeps calls
+  not yet written back; a call held elsewhere while Redis is away answers 503, not 404; the flusher writes calls back
+  without waiting for a turn and leaves a call alone mid-turn; any instance voices an agent line another instance
+  said; trial-console tickets hold on every instance.
+
+- `test_backup_v1120.py`: backup, restore into a new folder and verify (same record-book head, every receipt and
+  recording checks out, file paths moved to the new folder); restore never overwrites a folder with receipts;
+  a changed archive is refused; verify reports a receipt changed behind the app's back and one added with no line in
+  the book (the labelled SAMPLE receipts, unsealed by design, are reported apart). With
+  `KKR_MIGRATION_DATABASE_URL=postgresql://...` it also moves a backup between SQLite and PostgreSQL (the direction
+  opposite to the suite's own database); on 13 Dec 2026 that ran SQLite → PostgreSQL 16.2.
+
+### Load and failure tools (v1.12.0)
+
+Both start the real server (uvicorn, the same app), drive complete web conversations through the HTTP API with think
+time, audit the database afterwards (one receipt per completed call, every receipt's fields as said, unique receipt
+numbers, the whole record book verifying from line 1), write a JSON report and exit nonzero when an assertion fails.
+A session is a simulated caller over HTTP: no audio, no phone network, no speech or AI provider unless a scenario
+adds a fake one. Results: [PRODUCTION-READINESS.md](PRODUCTION-READINESS.md#sustained-load-v1120).
+
+```
+cd backend
+python tools/soak_test.py                                  # 10, 50, 100, 250, 500 sessions x 60 s, then 1,000 x 600 s
+python tools/soak_test.py --stages 1000:600 --ramp 60 --workers 3 --procs 3 --redis redis://127.0.0.1:6379/0 \
+    --database-url postgresql://... --report soak.json     # --procs: callers split over 3 processes, plus a probe
+python tools/chaos_test.py --redis redis://127.0.0.1:6379/0 --redis-container <redis container> \
+    --database-url postgresql://... --pg-stop "<command>" --pg-start "<command>" --report chaos.json
+```
 
 ### Live call state and idempotency (v1.11.0)
 

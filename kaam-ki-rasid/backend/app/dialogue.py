@@ -201,6 +201,8 @@ class Call:
     pause_kept: dict | None = None    # v1.6.0: the pause the worker's own date falls in, recorded as asked
     idem_key: str | None = None       # v1.11.0: the last turn's Idempotency-Key ...
     idem_resp: dict | None = None     # ... and its answer: a retried request gets this answer again, nothing re-run
+    phone_step: int = 0               # v1.12.0: phone webhooks taken so far; each Gather's address carries it (&s=),
+    #                                   so a repeated webhook is answered from idem_resp and never advances the call
 
     # ------------------------------------------------------------------ public API
     def start(self) -> dict:
