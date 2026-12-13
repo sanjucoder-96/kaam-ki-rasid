@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#1C2340">
   <title>काम की रसीद · Kaam Ki Rasid</title>
   <link rel="icon" href="img/stamp.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="css/app.css?v=1.7.0">
+  <link rel="stylesheet" href="css/app.css?v=1.7.0.1">
 </head>
 <body>
   <!-- Icons: one sprite, used as <svg class="ic"><use href="#i-name"/></svg> -->
@@ -52,7 +52,7 @@
         <img src="img/stamp.svg" alt="" class="brand-stamp" width="40" height="40">
         <div>
           <h1 class="brand-name">काम की रसीद</h1>
-          <p class="brand-sub">Kaam Ki Rasid · proof you asked for work</p>
+          <p class="brand-sub">Kaam Ki Rasid</p>
         </div>
       </div>
       <nav class="tabs" aria-label="Sections">
@@ -145,21 +145,18 @@
 
           <div class="stage-main">
             <div class="precall" id="precall">
-              <p class="eyebrow">Simulated phone call · <span class="dv">नक़ली फ़ोन कॉल</span></p>
-              <h2 class="precall-title">Ask for job-guarantee work by voice.<br> <em>Get dated proof.</em></h2>
-              <p class="precall-note">Speak naturally, in your own language and dialect. English words like “job card” are fine.
-                The screen is only for helpers and demos.</p>
-              <ol class="how" aria-label="How it works">
-                <li><svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg><b>बोलिए · Speak</b>
-                  <span>Names, job card, village, dates: all at once or one at a time. The keypad works when speech fails.</span></li>
-                <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><b>सुनिए · Hear it back</b>
-                  <span>Every detail is read back with the weekday. Fix only the part that's wrong.</span></li>
-                <li><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg><b>रसीद · Dated proof</b>
-                  <span>A receipt anyone can check by QR, and a call before each deadline in the Act.</span></li>
-              </ol>
+              <div class="call-intro">
+                <div class="call-map" aria-hidden="true">
+                  <img src="img/india-dots.png" alt="" width="960" height="1060">
+                  <span class="voice-wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+                </div>
+                <p class="eyebrow">Simulated call · फ़ोन पर अभ्यास</p>
+                <h2 class="precall-title">Ask for work by voice.<br><em>Get a dated receipt.</em></h2>
+                <p class="precall-note">Speak in your own language. We’ll read your request back so you can check it before it’s saved.</p>
+              </div>
               <div class="precall-controls">
                 <div class="precall-row precall-lang">
-                  <span class="field-label">Language</span>
+                  <span class="field-label">Choose your call language</span>
                   <div class="seg" id="lang-seg" role="radiogroup" aria-label="Language">
                     <button type="button" role="radio" data-lang="hi" aria-checked="true" tabindex="0"><span class="lang-native" lang="hi">हिंदी</span><small>Hindi</small><small lang="hi">+ भोजपुरी · मगही · मैथिली</small></button>
                     <button type="button" role="radio" data-lang="od" aria-checked="false" tabindex="-1"><span class="lang-native" lang="or">ଓଡ଼ିଆ</span><small>Odia</small></button>
@@ -168,7 +165,7 @@
                   </div>
                 </div>
                 <div class="precall-row precall-caller">
-                  <label class="field-label" for="caller-id">Caller ID <span class="tag">sample · this device</span></label>
+                  <label class="field-label" for="caller-id">Sample caller ID</label>
                   <input id="caller-id" class="input mono" inputmode="tel" autocomplete="off">
                 </div>
                 <button class="dial" id="dial-btn" type="button">
@@ -177,7 +174,15 @@
                   <span class="dial-label">कॉल करें · Call</span>
                 </button>
               </div>
-              <p class="precall-hint" id="precall-hint">Use Chrome on a laptop or Android phone and allow the microphone.</p>
+              <p class="precall-hint" id="precall-hint">Allow microphone access when prompted. You can also type your replies.</p>
+              <ol class="how" aria-label="How it works">
+                <li><svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg><b>बोलिए · Speak</b>
+                  <span>Give your name, job card, village and work dates.</span></li>
+                <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><b>जाँचें · Confirm</b>
+                  <span>Correct any detail by voice or use the keypad for numbers.</span></li>
+                <li><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg><b>रसीद · Receipt</b>
+                  <span>Check your receipt by QR and track your work deadline.</span></li>
+              </ol>
             </div>
 
             <div class="incall" id="incall" hidden>
